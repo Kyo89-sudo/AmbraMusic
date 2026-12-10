@@ -4,7 +4,8 @@
 
 - Progetto: https://github.com/SimoHypers/limusic
 - Autore originale: SimoHypers e contributori.
-- Commit di riferimento: `9fb803b651f49f9a0ee6df25915dd02514fd624e`.
+- Commit di riferimento per `vendor/innertube`: `c79da0b19d3f4bc430ce99f0df3e8bc067744cf2` (1.6.0-rc.2, 8 dicembre 2026), copiato senza modifiche.
+- Commit di riferimento per `src/discord.rs` e `src/audioproxy.rs`: `9fb803b651f49f9a0ee6df25915dd02514fd624e`.
 - Licenza dichiarata dal workspace: GPL-3.0-or-later; testo originale in LICENSE.
 - Copie ancora presenti: `vendor/innertube`, `src/discord.rs`, `src/audioproxy.rs`.
 - Sostituito: il player di Limusic (`vendor/player`, basato sul crate `libmpv2`) è stato rimosso; al suo posto `crates/player`, scritto da zero per AmbraMusic direttamente sull'API C di libmpv (`include/mpv/client.h`, API 2.x).
@@ -12,7 +13,7 @@
 
 ## Nuovo codice (0.1 e 0.2)
 
-GUI `ui/app.slint`, coordinamento `src/backend.rs`, bootstrap `src/main.rs`, accesso Google `src/login.rs` (strategia ripresa da `src-tauri/src/session.rs` di Limusic), sessione salvata `src/session.rs`, client HTTP minimale, script di compilazione e documentazione: GPL-3.0-or-later.
+GUI `ui/app.slint`, coordinamento `src/backend.rs`, bootstrap `src/main.rs`, scelta del flusso audio `src/stream.rs`, regole della coda `src/queue.rs`, accesso Google `src/login.rs` (strategia ripresa da `src-tauri/src/session.rs` di Limusic), sessione salvata `src/session.rs`, client HTTP minimale, script di compilazione e documentazione: GPL-3.0-or-later.
 
 ## Dipendenze
 

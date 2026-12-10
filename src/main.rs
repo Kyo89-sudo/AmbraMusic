@@ -9,9 +9,11 @@ mod http;
 mod login;
 mod orchestrator;
 mod pages;
+mod queue;
 mod session;
 #[cfg(windows)]
 mod single_instance;
+mod stream;
 mod ui_models;
 #[cfg(windows)]
 mod window_geometry;
@@ -37,10 +39,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let demo = args.iter().any(|a| a == "--demo");
     let data = data_dir();
     std::fs::create_dir_all(&data)?;
-    let settings: Settings = std::fs::read(data.join("settings.json"))
-        .ok()
-        .and_then(|s| serde_json::from_slice(&s).ok())
-        .unwrap_or_default();
+    let settings = Settings::load(&data);
     let ui = AppWindow::new()?;
     ui.set_demo(demo);
     let version = env!("CARGO_PKG_VERSION");
@@ -132,7 +131,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     bind1!(on_play_queue, |i| Command::PlayQueue(i.max(0) as usize));
     bind1!(on_remove_queue, |i| Command::Remove(i.max(0) as usize));
     bind1!(on_seek, |s| Command::Seek(s as f64));
-    bind1!(on_change_volume, |v| Command::Volume(v as i64));
+    bind1!(on_change_volume, |v| Command::Volume(v.round() as i64));
     bind1!(on_set_shuffle, |on| Command::Shuffle(on));
     bind1!(on_set_repeat, |m| Command::Repeat(m));
     bind1!(on_discord, |on| Command::Discord(on));
@@ -286,7 +285,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         ui.set_rows(rows(p.rows, false));
                         ui.set_has_more(p.continuation.is_some());
                     }
-                    Update::Library(list) => ui.set_library(rows(list, false)),
+                    Update::CanBack(on) => ui.set_can_go_back(on),
+                    Update::Library(list, loaded) => {
+                        ui.set_library(rows(list, false));
+                        ui.set_library_loaded(loaded);
+                    }
                     Update::Suggestions(queries, items) => {
                         let q: Vec<SharedString> = queries.into_iter().map(Into::into).collect();
                         ui.set_suggest_queries(Rc::new(VecModel::from(q)).into());

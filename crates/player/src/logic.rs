@@ -39,6 +39,27 @@ pub fn end_file(reason: i32, error: i32) -> Ended {
     }
 }
 
+/// Riconnessioni di FFmpeg per un file servito in un pezzo solo.
+pub const FILE_NETWORK: &str = "reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=2,reconnect_max_retries=6,reconnect_delay_total_max=30,short_seek_size=1";
+
+/// L'URL è una playlist HLS: il percorso finisce in `.m3u8` (la query non conta).
+pub fn is_hls(url: &str) -> bool {
+    url.split(['?', '#'])
+        .next()
+        .is_some_and(|path| path.ends_with(".m3u8"))
+}
+
+/// `stream-lavf-o` e `demuxer-lavf-o` per un URL. I segmenti HLS di googlevideo arrivano senza
+/// lunghezza: con `reconnect_streamed` la loro fine sembra un'interruzione e la coda si sente due
+/// volte. E su una connessione riusata la richiesta successiva riceve un errore 400.
+pub fn network_options(url: &str) -> (&'static str, &'static str) {
+    if is_hls(url) {
+        ("", "http_persistent=0")
+    } else {
+        (FILE_NETWORK, "")
+    }
+}
+
 /// Volume del cursore (0–100) → proprietà `volume` di mpv.
 ///
 /// mpv applica un guadagno di (v/100)³: con una mappa lineare la parte bassa del cursore salta
@@ -95,6 +116,19 @@ mod tests {
         assert_eq!(end_file(2, 0), Ended::Stopped);
         assert_eq!(end_file(3, 0), Ended::Stopped);
         assert_eq!(end_file(5, 0), Ended::Stopped);
+    }
+
+    #[test]
+    fn playlists_get_their_own_network_options() {
+        let hls = "https://manifest.googlevideo.com/api/manifest/hls_playlist/itag/234/index.m3u8";
+        assert!(is_hls(hls));
+        assert!(is_hls("https://x/index.m3u8?a=1"));
+        assert!(!is_hls("https://x.googlevideo.com/videoplayback?a=.m3u8"));
+        assert_eq!(network_options(hls), ("", "http_persistent=0"));
+        assert_eq!(
+            network_options("http://127.0.0.1:1/t/a/1"),
+            (FILE_NETWORK, "")
+        );
     }
 
     #[test]

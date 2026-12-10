@@ -7,6 +7,7 @@
 
 mod logic;
 
+pub use logic::is_hls;
 use logic::{mpv as c, Ended};
 use std::collections::HashMap;
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
@@ -143,6 +144,11 @@ pub struct Player {
 impl Player {
     /// Avvia libmpv per il solo audio, con la cache su disco in `cache_dir`.
     pub fn new(cache_dir: &str) -> Result<Self, Error> {
+        Self::with_options(cache_dir, &[])
+    }
+
+    /// Come [`Player::new`], con opzioni di mpv in più (nelle prove: `ao=null`).
+    pub fn with_options(cache_dir: &str, extra: &[(&str, &str)]) -> Result<Self, Error> {
         // SAFETY: mpv_create non ha precondizioni; NULL = libreria non utilizzabile.
         let raw = unsafe { mpv_create() };
         if raw.is_null() {
@@ -189,11 +195,11 @@ impl Player {
         // Rete: pochi tentativi di riconnessione (poi l'errore arriva all'app, che riprova con un
         // nuovo URL) e ogni salto oltre la cache apre una nuova richiesta Range invece di
         // "scaricare" il resto della risposta.
-        soft(
-            "stream-lavf-o",
-            "reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=2,reconnect_max_retries=6,reconnect_delay_total_max=30,short_seek_size=1",
-        );
+        soft("stream-lavf-o", logic::FILE_NETWORK);
         soft("idle", "yes");
+        for (name, value) in extra {
+            soft(name, value);
+        }
         // SAFETY: handle creato sopra e non ancora inizializzato.
         check(unsafe { mpv_initialize(mpv.0) }).map_err(|e| Error::Init(e.to_string()))?;
         for (id, name, format) in [
@@ -255,8 +261,14 @@ impl Player {
         }
     }
 
-    /// Carica un brano (sostituisce quello attuale) con le intestazioni HTTP indicate.
-    pub fn load(&self, url: &str, headers: &HashMap<String, String>) -> Result<(), Error> {
+    /// Carica un brano (sostituisce quello attuale) con le intestazioni HTTP indicate, dall'inizio
+    /// o da `start` secondi.
+    pub fn load(
+        &self,
+        url: &str,
+        headers: &HashMap<String, String>,
+        start: Option<f64>,
+    ) -> Result<(), Error> {
         // Un brano in pausa sostituito di colpo può far sentire un attimo del vecchio quando
         // parte il nuovo: prima lo si ferma e si aspetta che mpv lo abbia davvero chiuso
         // (`path` sparisce solo dopo).
@@ -276,6 +288,16 @@ impl Player {
             self.set_property("user-agent", &agent)?;
         }
         self.set_property("http-header-fields", &fields)?;
+        // Una playlist HLS vuole opzioni di rete diverse da un file (vedi `logic`). Non sono
+        // indispensabili: se questa build di mpv ne rifiuta una, il brano parte lo stesso.
+        let (stream, demuxer) = logic::network_options(url);
+        let _ = self.set_property("stream-lavf-o", stream);
+        let _ = self.set_property("demuxer-lavf-o", demuxer);
+        let start = start.filter(|s| s.is_finite() && *s > 0.0);
+        self.set_property(
+            "start",
+            &start.map_or_else(|| "none".into(), |s| format!("{s:.3}")),
+        )?;
         self.command(&["loadfile", url, "replace"])
     }
     pub fn play(&self) -> Result<(), Error> {

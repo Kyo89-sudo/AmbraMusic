@@ -1,4 +1,13 @@
-# Verifica AmbraMusic 0.5.9
+# Verifica AmbraMusic 0.5.10
+
+## Motore aggiornato e correzioni — 0.5.10, 2026-12-10
+
+- Ambiente: Linux x64, Rust 1.97.0, libmpv 0.37 con uscita audio muta.
+- `cargo test --workspace`: 320 test superati (81 app, 233 motore YouTube, 6 player). Prima dell’intervento erano 265.
+- Nuovi test sul coordinatore vero, con libmpv e risposte date a mano: brani non disponibili, interruzione e ripresa, eventi in ritardo, playlist lunghe, disconnessione, Indietro, preferiti, preferenze rovinate.
+- File tronco e ripiego HLS provati con un server locale che risponde come googlevideo. Playlist HLS riprodotta fino alla fine con libmpv.
+- Interfaccia in modalità demo con clic simulati: Impostazioni, cambio tema, volume. Confronto visivo tra Slint 1.18.1 e 1.19.1 nel renderer software: stessa disposizione.
+- Non provati: YouTube Music dal vivo, accesso Google, Discord, area di notifica e renderer OpenGL su Windows.
 
 ## Account all’avvio — 0.5.9, 2026-10-30
 
