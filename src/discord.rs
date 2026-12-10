@@ -743,8 +743,11 @@ impl Presence {
 
     /// Time left before the next connect attempt is allowed, or `None` when we may try now.
     fn connect_backoff_remaining(&self) -> Option<Duration> {
+        // Con l'orologio poco fine di Windows il tempo trascorso può essere esattamente uguale
+        // all'attesa: se non resta nulla, si prova.
         self.connect_backoff
             .checked_sub(self.last_connect_try?.elapsed())
+            .filter(|d| !d.is_zero())
     }
 
     fn ensure_connected(&mut self) -> bool {

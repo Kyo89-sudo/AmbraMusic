@@ -132,6 +132,27 @@ pub struct Page {
     pub can_back: bool,
 }
 
+impl Page {
+    pub fn entries_mut(&mut self) -> impl Iterator<Item = &mut Entry> {
+        self.rows
+            .iter_mut()
+            .chain(self.shelves.iter_mut().flat_map(|s| s.items.iter_mut()))
+    }
+    /// La stessa pagina, ricaricata. Due pagine di dettaglio si distinguono dalla testata.
+    pub fn same_place(&self, other: &Page) -> bool {
+        let hero = |p: &Page| {
+            p.hero
+                .as_ref()
+                .map(|h| (h.label.clone(), h.subtitle.clone(), h.thumb.clone()))
+        };
+        self.view == other.view
+            && (self.view == VIEW_HOME || self.title == other.title)
+            && self.query == other.query
+            && self.filter == other.filter
+            && hero(self) == hero(other)
+    }
+}
+
 fn songs(items: Vec<SongItem>) -> Vec<Entry> {
     items.into_iter().map(Entry::song).collect()
 }
@@ -201,20 +222,15 @@ pub async fn home(tube: &InnerTube, client: &YouTubeClient) -> Result<Page> {
 
 /// Saluto della Home come in Limusic (Buongiorno / Buon pomeriggio / Buonasera / Buonanotte).
 fn greeting() -> String {
-    // Senza una libreria per i fusi orari si usa l'ora UTC + 2 (ora legale italiana): per un
-    // saluto basta.
-    let secs = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    let hour = ((secs / 3600) + 2) % 24;
+    greeting_at(crate::desktop::local_hour()).into()
+}
+fn greeting_at(hour: u16) -> &'static str {
     match hour {
         5..=12 => "Buongiorno",
         13..=17 => "Buon pomeriggio",
         18..=22 => "Buonasera",
         _ => "Buonanotte",
     }
-    .into()
 }
 
 pub async fn library(tube: &InnerTube, client: &YouTubeClient) -> Result<Page> {
@@ -432,6 +448,15 @@ mod tests {
             duration: Some(d.into()),
             ..Default::default()
         })
+    }
+
+    #[test]
+    fn greetings_follow_the_clock() {
+        assert_eq!(greeting_at(4), "Buonanotte");
+        assert_eq!(greeting_at(5), "Buongiorno");
+        assert_eq!(greeting_at(13), "Buon pomeriggio");
+        assert_eq!(greeting_at(18), "Buonasera");
+        assert_eq!(greeting_at(23), "Buonanotte");
     }
 
     #[test]

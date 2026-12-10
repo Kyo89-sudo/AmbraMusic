@@ -62,7 +62,11 @@ pub(super) fn shelf(index: usize, s: Shelf) -> ShelfData {
 }
 pub(super) fn time(s: f64) -> SharedString {
     let s = if s.is_finite() { s.max(0.0) as u64 } else { 0 };
-    format!("{}:{:02}", s / 60, s % 60).into()
+    if s >= 3600 {
+        format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60).into()
+    } else {
+        format!("{}:{:02}", s / 60, s % 60).into()
+    }
 }
 /// Aggiorna il cuore di un brano in tutti gli elenchi visibili.
 fn set_liked(model: &ModelRc<MusicRow>, f: &dyn Fn(&MusicRow) -> Option<bool>) {
@@ -118,4 +122,18 @@ pub(super) fn find_track(ui: &AppWindow, id: &str, has_thumbnail: bool) -> Optio
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn times_over_an_hour_show_the_hours() {
+        assert_eq!(time(65.9), "1:05");
+        assert_eq!(time(3600.0), "1:00:00");
+        assert_eq!(time(4325.0), "1:12:05");
+        assert_eq!(time(f64::NAN), "0:00");
+        assert_eq!(time(-3.0), "0:00");
+    }
 }

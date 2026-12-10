@@ -1,8 +1,54 @@
 # Changelog
 
-Le versioni seguono il formato `x.y.z`. La serie 0.x è in sviluppo; le patch 0.5.1–0.5.7 raccolgono interventi progressivi su interfaccia e manutenzione. Il registro non implica che ogni patch sia stata distribuita come release GitHub separata.
+Le versioni seguono il formato `x.y.z`. La serie 0.x è in sviluppo; le patch 0.5.1–0.5.10 raccolgono interventi progressivi su interfaccia e manutenzione. Il registro non implica che ogni patch sia stata distribuita come release GitHub separata.
 
 I controlli eseguiti sono descritti in [VERIFICA.md](VERIFICA.md). Le [note di lavoro dettagliate](docs/CHANGELOG-DETTAGLIATO.md) conservano lo storico originale.
+
+## [0.5.10] — 2026-12-10
+
+### Motore YouTube
+
+- `vendor/innertube` aggiornato da Limusic 1.3.0 a 1.6.0-rc.2: «Scelte rapide» di nuovo riconosciute dopo il cambio di nome di YouTube, album ripubblicati, radio dei video musicali e altre correzioni di lettura delle pagine.
+- Prima di consegnare un brano al player si controlla la fine del file, non solo il primo byte: su alcune reti YouTube serve solo il primo MiB e il brano si interrompeva dopo pochi secondi.
+- Se il file è tronco si usa lo stesso audio in HLS. Se un id non è riproducibile si prova il brano gemello indicato da YouTube.
+- Il motore di ripiego non può più bloccare l’avvio di un brano quando YouTube Music non risponde.
+
+### Riproduzione e coda
+
+- Un brano non disponibile non ferma più la coda: si passa al successivo, fino a cinque di fila.
+- Un’interruzione a metà brano riprende una volta da sola, dallo stesso punto.
+- Riproduci funziona anche dopo la fine della coda, un errore di rete o un dispositivo audio scollegato: prima non succedeva nulla.
+- Playlist con più di 100 brani: la coda si completa da sola mentre si ascolta, invece di fermarsi ai brani già caricati.
+- La fine del brano precedente non può più far saltare quello appena scelto.
+- Successivo sull’ultimo brano rispetta «Ripeti tutto» e, senza radio, non fa più ripartire lo stesso brano.
+- La barra del tempo salta solo al rilascio e mostra il punto scelto mentre si trascina; prima partiva un salto a ogni movimento.
+- Durate oltre l’ora mostrate come `1:12:05`.
+
+### Navigazione e account
+
+- Dopo la disconnessione o il cambio di account, Indietro non riapre più le pagine dell’account precedente.
+- Un errore temporaneo di YouTube all’avvio non cancella più l’accesso salvato; si riprova aprendo la Libreria.
+- Annulla accesso ferma anche la verifica già partita.
+- Da Impostazioni, Indietro torna alla pagina che c’era sotto; una pagina lenta ad arrivare non le chiude più.
+- «Carica altri brani» si può ripremere dopo un errore, e i brani caricati restano tornando alla pagina.
+- Libreria e mi piace senza account mostrano l’invito ad accedere, non il contenuto della pagina precedente.
+- I cuori restano aggiornati anche tornando indietro e caricando altri brani.
+- Il saluto della Home segue l’ora del PC: con l’ora solare era avanti di un’ora.
+
+### Dati locali
+
+- Preferenze e preferiti si scrivono in modo sicuro: un’interruzione non rovina il file. Un file già rovinato si recupera voce per voce, con una copia in `settings.rovinato.json`.
+- Il volume si salva una volta sola, non a ogni passo del cursore.
+- Le copertine rimaste a metà si riscaricano, invece di mancare per sempre.
+
+### Commenti
+
+- Se la connessione cade durante l’invio, un avviso chiede di controllare prima di riprovare, per non pubblicare due volte.
+- Il proprio commento appena pubblicato non compare più due volte caricandone altri.
+
+### Librerie
+
+- Slint 1.19.1 e tutte le altre dipendenze Rust compatibili aggiornate. wry e tao, usati dalla finestra di accesso, restano alle versioni minori attuali.
 
 ## [0.5.9] — 2026-10-30
 

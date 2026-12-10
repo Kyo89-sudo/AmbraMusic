@@ -9,6 +9,7 @@ use innertube::{
     Comment, CommentAction, CommentReplies, CommentSortKey, CommentThread, CommentsPage,
     CommentsState, VoteState, WriteCommand,
 };
+use std::collections::HashSet;
 use std::path::PathBuf;
 
 /// Cosa mostra la scheda.
@@ -142,8 +143,12 @@ impl Comments {
         if replace {
             self.items.clear();
         }
+        // Il proprio commento appena pubblicato è già in cima: la sua pagina lo riporta di nuovo.
+        let known: HashSet<String> = self.items.iter().map(|it| it.comment.id.clone()).collect();
         for t in page.threads {
-            self.push_thread(t);
+            if !known.contains(&t.comment.id) {
+                self.push_thread(t);
+            }
         }
         self.continuation = page.continuation;
         self.view = Some(match page.state {

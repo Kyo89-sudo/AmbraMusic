@@ -3,7 +3,9 @@ use crate::discord::{self, DiscordHandle};
 use crate::login::{self, Mode, Outcome};
 use crate::pages::{self, Page};
 pub use crate::pages::{Entry, Shelf};
+use crate::queue::{self, Next};
 use crate::session::{self, Store};
+use crate::stream::{self, Failure, Stream};
 use anyhow::{anyhow, Result};
 use innertube::{Clients, Healing, InnerTube, Locale, Rating, Session, SongItem, YouTubeClient};
 use player::{Player, PlayerEvent};
@@ -18,6 +20,10 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 /// Un rinnovo della sessione al massimo ogni 5 minuti: una sessione scaduta produce una raffica
 /// di 401, e ognuno chiederebbe un nuovo rinnovo.
 const HEAL_COOLDOWN: Duration = Duration::from_secs(5 * 60);
+/// Trascinando il volume arrivano decine di valori: si scrive su disco solo l'ultimo.
+const SAVE_DELAY: Duration = Duration::from_millis(600);
+/// Quando restano meno brani di così, si carica la pagina successiva della playlist in ascolto.
+const QUEUE_AHEAD: usize = 10;
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
@@ -61,10 +67,43 @@ impl Settings {
     pub fn dark(&self) -> bool {
         self.theme != "light"
     }
-}
-pub struct Stream {
-    pub url: String,
-    pub headers: HashMap<String, String>,
+    /// Le preferenze salvate. Se il file è rovinato si recupera ogni voce ancora leggibile e
+    /// l'originale resta accanto, invece di ripartire da zero perdendo i preferiti.
+    pub fn load(data: &std::path::Path) -> Self {
+        let path = data.join("settings.json");
+        let Ok(bytes) = std::fs::read(&path) else {
+            return Self::default();
+        };
+        if let Ok(s) = serde_json::from_slice(&bytes) {
+            return s;
+        }
+        let _ = std::fs::write(data.join("settings.rovinato.json"), &bytes);
+        let Ok(serde_json::Value::Object(saved)) = serde_json::from_slice(&bytes) else {
+            return Self::default();
+        };
+        let mut good = serde_json::Map::new();
+        for (key, value) in saved {
+            let value = match value {
+                // Dei preferiti si tengono tutti i brani leggibili.
+                serde_json::Value::Array(items) if key == "favorites" => items
+                    .into_iter()
+                    .filter(|i| serde_json::from_value::<SongItem>(i.clone()).is_ok())
+                    .collect(),
+                v => v,
+            };
+            let one = serde_json::Map::from_iter([(key.clone(), value.clone())]);
+            if serde_json::from_value::<Self>(one.into()).is_ok() {
+                good.insert(key, value);
+            }
+        }
+        serde_json::from_value(good.into()).unwrap_or_default()
+    }
+    /// Scrive in un file accanto e poi lo scambia: un'interruzione a metà non rovina quello buono.
+    fn save(&self, data: &std::path::Path) -> std::io::Result<()> {
+        let tmp = data.join("settings.json.tmp");
+        std::fs::write(&tmp, serde_json::to_vec_pretty(self)?)?;
+        std::fs::rename(&tmp, data.join("settings.json"))
+    }
 }
 
 /// Da dove arriva un cookie da verificare: cambia solo i messaggi e cosa fare se fallisce.
@@ -130,8 +169,11 @@ pub enum Command {
     PageReady(u64, Result<Page>),
     SuggestReady(u64, Result<(Vec<String>, Vec<Entry>)>),
     LibraryReady(u64, Result<Vec<Entry>>),
-    RadioReady(u64, bool, Result<Vec<SongItem>>),
-    Resolved(u64, SongItem, Result<Stream>),
+    /// Contesto della coda, generazione del brano, "parti appena arriva".
+    RadioReady(u64, u64, bool, Result<Vec<SongItem>>),
+    Resolved(u64, SongItem, Result<Stream, Failure>),
+    /// Altri brani della playlist in coda: contesto, generazione, "parti appena arrivano", brani e token.
+    QueueMore(u64, u64, bool, Result<(Vec<SongItem>, Option<String>)>),
     LoginReady(
         u64,
         InnerTube,
@@ -167,10 +209,13 @@ pub enum Command {
 }
 pub enum Update {
     Page(Page),
+    /// Freccia Indietro attiva o no, senza toccare la pagina.
+    CanBack(bool),
     Queue(Vec<Entry>, i32),
     /// Intestazione della coda ("<titolo> Radio", nome della playlist…).
     QueueSource(String),
-    Library(Vec<Entry>),
+    /// Playlist dell'account; `false` = non ancora caricate.
+    Library(Vec<Entry>, bool),
     Suggestions(Vec<String>, Vec<Entry>),
     Status(String, bool),
     Account(String, bool),
@@ -242,62 +287,10 @@ pub fn start(
             .unwrap();
         runtime.block_on(async move {
             crate::audioproxy::start();
-            let tube = anonymous();
-            let clients = Clients::bundled();
-            let client = clients.get("WEB_REMIX").unwrap().clone();
             let _ = std::fs::create_dir_all(data.join("audio-cache"));
-            let mut player = Player::new(data.join("audio-cache").to_string_lossy().as_ref()).ok();
-            if let Some(p) = &player {
-                let _ = p.set_volume(settings.volume);
-            }
-            let events = player.as_mut().and_then(Player::take_events);
-            let mut app = Engine {
-                tube,
-                client,
-                clients,
-                player,
-                events,
-                discord: discord::spawn(settings.discord),
-                settings,
-                store: Store::new(&data),
-                data,
-                tx,
-                cmd: to_backend,
-                rows: vec![],
-                rows_are_list: false,
-                shelves: vec![],
-                library: vec![],
-                suggestions: vec![],
-                query: String::new(),
-                filter: "all".into(),
-                title: String::new(),
-                shown: None,
-                history: vec![],
-                unshuffled: None,
-                repeat: 0,
-                queue: vec![],
-                current: None,
-                generation: 0,
-                page_gen: 0,
-                auth_gen: 0,
-                window_gen: 0,
-                suggest_gen: 0,
-                library_gen: 0,
-                resolver: None,
-                browser_task: None,
-                login_task: None,
-                window_task: None,
-                heal_task: None,
-                suggest_task: None,
-                radio_task: None,
-                last_heal: None,
-                saved_jar: None,
-                continuation: None,
-                demo,
-                comments: Comments::default(),
-                comments_active: false,
-                comments_busy: false,
-            };
+            let player = Player::new(data.join("audio-cache").to_string_lossy().as_ref()).ok();
+            let discord = discord::spawn(settings.discord);
+            let mut app = Engine::new(settings, data, demo, tx, to_backend, player, discord);
             if app.player.is_none() {
                 app.status("Motore audio non disponibile. Controlla libmpv.", false);
             }
@@ -369,19 +362,110 @@ struct Engine {
     comments_active: bool,
     /// Una pagina (altri commenti, risposte) in arrivo: niente richieste doppie.
     comments_busy: bool,
+    /// mpv ha in mano il brano attuale. Falso mentre si prepara, dopo la fine e dopo un errore:
+    /// gli eventi che arrivano allora sono del brano precedente.
+    loaded: bool,
+    /// Ultima posizione nota: da qui riprende un brano interrotto.
+    position: f64,
+    /// Dove il brano attuale è stato ripreso dopo un errore; si azzera quando riprende davvero.
+    retried: Option<f64>,
+    /// Brani di fila che non sono partiti.
+    failures: u32,
+    /// Cambia a ogni coda nuova: le pagine in arrivo per quella vecchia si scartano.
+    context: u64,
+    /// Token del resto della playlist da cui viene la coda.
+    queue_more: Option<String>,
+    more_task: Option<tokio::task::JoinHandle<()>>,
+    /// Aperte le Impostazioni (con la generazione di pagina di allora): Indietro torna alla
+    /// pagina che c'era sotto.
+    in_settings: Option<u64>,
+    /// Quando scrivere le preferenze cambiate da poco.
+    save_at: Option<tokio::time::Instant>,
 }
 impl Engine {
+    fn new(
+        settings: Settings,
+        data: PathBuf,
+        demo: bool,
+        tx: Sender<Update>,
+        cmd: UnboundedSender<Command>,
+        mut player: Option<Player>,
+        discord: Option<DiscordHandle>,
+    ) -> Self {
+        let tube = anonymous();
+        let clients = Clients::bundled();
+        let client = clients.get("WEB_REMIX").unwrap().clone();
+        if let Some(p) = &player {
+            let _ = p.set_volume(settings.volume);
+        }
+        let events = player.as_mut().and_then(Player::take_events);
+        Self {
+            tube,
+            client,
+            clients,
+            player,
+            events,
+            discord,
+            settings,
+            store: Store::new(&data),
+            data,
+            tx,
+            cmd,
+            rows: vec![],
+            rows_are_list: false,
+            shelves: vec![],
+            library: vec![],
+            suggestions: vec![],
+            query: String::new(),
+            filter: "all".into(),
+            title: String::new(),
+            shown: None,
+            history: vec![],
+            unshuffled: None,
+            repeat: 0,
+            queue: vec![],
+            current: None,
+            generation: 0,
+            page_gen: 0,
+            auth_gen: 0,
+            window_gen: 0,
+            suggest_gen: 0,
+            library_gen: 0,
+            resolver: None,
+            browser_task: None,
+            login_task: None,
+            window_task: None,
+            heal_task: None,
+            suggest_task: None,
+            radio_task: None,
+            last_heal: None,
+            saved_jar: None,
+            continuation: None,
+            demo,
+            comments: Comments::default(),
+            comments_active: false,
+            comments_busy: false,
+            loaded: false,
+            position: 0.0,
+            retried: None,
+            failures: 0,
+            context: 0,
+            queue_more: None,
+            more_task: None,
+            in_settings: None,
+            save_at: None,
+        }
+    }
     fn send(&self, u: Update) {
         let _ = self.tx.send(u);
     }
     fn status(&self, s: impl Into<String>, busy: bool) {
         self.send(Update::Status(s.into(), busy));
     }
-    fn persist(&self) {
-        if let Ok(s) = serde_json::to_vec_pretty(&self.settings) {
-            if std::fs::write(self.data.join("settings.json"), s).is_err() {
-                self.status("Impossibile salvare le preferenze locali.", false);
-            }
+    fn persist(&mut self) {
+        self.save_at = None;
+        if self.settings.save(&self.data).is_err() {
+            self.status("Impossibile salvare le preferenze locali.", false);
         }
     }
     fn metadata_client(&self) -> YouTubeClient {
@@ -466,14 +550,16 @@ impl Engine {
         }];
         self.queue = rows.iter().take(3).filter_map(|r| r.song.clone()).collect();
         self.queue_update();
-        self.send(Update::Page(Page {
+        let page = Page {
             view: pages::VIEW_HOME,
             title: "Buonasera".into(),
             subtitle: "Anteprima dell’interfaccia · dati dimostrativi".into(),
             shelves: self.shelves.clone(),
             rows,
             ..Default::default()
-        }));
+        };
+        self.shown = Some(page.clone());
+        self.send(Update::Page(page));
         self.status(
             "Modalità demo: ricerca, account e riproduzione online disattivati.",
             false,
@@ -505,6 +591,13 @@ impl Engine {
     // Le richieste di pagina non usano `without_healing`: se YouTube rifiuta la sessione, il
     // trasporto aspetta il rinnovo (vedi `heal`) e riprova da solo una volta.
     fn browse(&mut self, view: i32) {
+        self.in_settings = (view == pages::VIEW_SETTINGS).then_some(self.page_gen);
+        if self.in_settings.is_some() {
+            self.send(Update::CanBack(
+                self.shown.is_some() || !self.history.is_empty(),
+            ));
+            return;
+        }
         if self.demo {
             self.show_demo();
             return;
@@ -512,7 +605,6 @@ impl Engine {
         let tube = self.tube.clone();
         let client = self.client.clone();
         match view {
-            pages::VIEW_SETTINGS => {}
             pages::VIEW_LOCAL => {
                 let rows = self
                     .settings
@@ -549,10 +641,25 @@ impl Engine {
                 }
             }
             pages::VIEW_LIBRARY | pages::VIEW_LIKED if !self.tube.is_logged_in() => {
-                self.status(
-                    "Accedi con il tuo account per vedere la libreria e i brani che ti piacciono.",
-                    false,
-                );
+                // L'accesso salvato non verificato all'avvio (PC senza rete) si riprova da qui.
+                let idle = self.login_task.as_ref().is_none_or(|t| t.is_finished());
+                if let Some(cookie) = self.store.load().filter(|_| idle) {
+                    self.begin_login(cookie, Origin::Restore);
+                }
+                // Una pagina sua, o resterebbe il contenuto di quella di prima sotto "Libreria".
+                self.spawn_page(async move {
+                    Ok(Page {
+                        view,
+                        title: if view == pages::VIEW_LIKED {
+                            "I tuoi mi piace"
+                        } else {
+                            "Libreria"
+                        }
+                        .into(),
+                        subtitle: "Accedi con il tuo account per vedere la libreria e i brani che ti piacciono.".into(),
+                        ..Default::default()
+                    })
+                });
             }
             pages::VIEW_LIBRARY => {
                 self.spawn_page(async move { pages::library(&tube, &client).await });
@@ -590,7 +697,8 @@ impl Engine {
         self.browse(pages::VIEW_SEARCH);
     }
     fn more(&mut self) {
-        let Some(token) = self.continuation.take() else {
+        // Il token resta finché non arriva la pagina: dopo un errore si può riprovare.
+        let Some(token) = self.continuation.clone() else {
             return;
         };
         let tube = self.tube.clone();
@@ -644,6 +752,7 @@ impl Engine {
         }
         self.queue = self.rows.iter().filter_map(|e| e.song.clone()).collect();
         self.new_context();
+        self.queue_more = self.continuation.clone();
         let index = self.rows[..i].iter().filter(|e| e.song.is_some()).count();
         self.send(Update::QueueSource(self.title.clone()));
         self.play(index);
@@ -674,8 +783,10 @@ impl Engine {
             use rand::seq::SliceRandom;
             songs.shuffle(&mut rand::thread_rng());
         }
+        let whole = !self.rows.is_empty() && self.rows_are_list;
         self.queue = songs;
         self.new_context();
+        self.queue_more = self.continuation.clone().filter(|_| whole);
         self.send(Update::QueueSource(self.title.clone()));
         self.play(0);
     }
@@ -705,7 +816,7 @@ impl Engine {
         if let Some(t) = self.radio_task.take() {
             t.abort();
         }
-        let gen = self.generation;
+        let (context, gen) = (self.context, self.generation);
         let tube = self.tube.clone();
         let client = self.metadata_client();
         let tx = self.cmd.clone();
@@ -716,13 +827,15 @@ impl Engine {
                 .await
                 .map(|n| n.items)
                 .map_err(Into::into);
-            let _ = tx.send(Command::RadioReady(gen, then_play, r));
+            let _ = tx.send(Command::RadioReady(context, gen, then_play, r));
         }));
     }
-    fn radio_ready(&mut self, gen: u64, then_play: bool, r: Result<Vec<SongItem>>) {
-        if gen != self.generation {
-            return; // nel frattempo è partito altro
+    fn radio_ready(&mut self, context: u64, gen: u64, then_play: bool, r: Result<Vec<SongItem>>) {
+        if context != self.context {
+            return; // nel frattempo la coda è un'altra
         }
+        // Stessa coda ma brano scelto a mano mentre si aspettava: i brani si accodano e basta.
+        let then_play = then_play && gen == self.generation;
         let Ok(items) = r else {
             if then_play {
                 self.status("Fine della coda.", false);
@@ -730,7 +843,6 @@ impl Engine {
             return;
         };
         let mut seen: HashSet<String> = self.queue.iter().map(|s| s.video_id.clone()).collect();
-        let before = self.queue.len();
         for item in items {
             if seen.insert(item.video_id.clone()) {
                 if let Some(orig) = self.unshuffled.as_mut() {
@@ -744,11 +856,67 @@ impl Engine {
         }
         self.queue_update();
         if then_play {
-            if self.queue.len() > before {
-                self.play(before);
-            } else {
-                self.status("Fine della coda.", false);
+            // Il primo dopo quello finito: anche un brano aggiunto a mano mentre si aspettava.
+            match self.current.map(|i| i + 1) {
+                Some(next) if next < self.queue.len() => self.start(next),
+                _ => self.status("Fine della coda.", false),
             }
+        }
+    }
+    /// La pagina successiva della playlist da cui viene la coda. `then_play`: la coda è finita,
+    /// si prosegue appena arriva.
+    fn load_queue(&mut self, then_play: bool) {
+        let Some(token) = self.queue_more.clone() else {
+            return;
+        };
+        if self.more_task.as_ref().is_some_and(|t| !t.is_finished()) && !then_play {
+            return;
+        }
+        if let Some(t) = self.more_task.take() {
+            t.abort();
+        }
+        let (context, gen) = (self.context, self.generation);
+        let tube = self.tube.clone();
+        let client = self.client.clone();
+        let tx = self.cmd.clone();
+        self.more_task = Some(tokio::spawn(async move {
+            let r = tube
+                .playlist_continuation(&client, &token)
+                .await
+                .map(|p| (p.items, p.continuation))
+                .map_err(Into::into);
+            let _ = tx.send(Command::QueueMore(context, gen, then_play, r));
+        }));
+    }
+    fn queue_loaded(
+        &mut self,
+        context: u64,
+        gen: u64,
+        then_play: bool,
+        r: Result<(Vec<SongItem>, Option<String>)>,
+    ) {
+        if context != self.context {
+            return;
+        }
+        self.more_task = None;
+        let then_play = then_play && gen == self.generation;
+        let Ok((mut items, more)) = r else {
+            // Il token resta: si riprova al brano successivo.
+            if then_play {
+                self.status("Non riesco a caricare il resto della playlist.", false);
+            }
+            return;
+        };
+        self.queue_more = more.filter(|_| !items.is_empty());
+        if let Some(orig) = self.unshuffled.as_mut() {
+            orig.extend(items.iter().cloned());
+            use rand::seq::SliceRandom;
+            items.shuffle(&mut rand::thread_rng());
+        }
+        self.queue.extend(items);
+        self.queue_update();
+        if then_play {
+            self.advance();
         }
     }
     fn page_ready(&mut self, gen: u64, result: Result<Page>) {
@@ -757,28 +925,20 @@ impl Engine {
         }
         match result {
             Ok(mut p) => {
-                let local = !self.tube.is_logged_in();
-                let favs: HashSet<&str> = self
-                    .settings
-                    .favorites
-                    .iter()
-                    .map(|s| s.video_id.as_str())
-                    .collect();
-                if local {
-                    for e in p
-                        .rows
-                        .iter_mut()
-                        .chain(p.shelves.iter_mut().flat_map(|s| s.items.iter_mut()))
-                    {
-                        e.liked = favs.contains(e.id.as_str());
-                    }
-                }
                 self.continuation = p.continuation.clone();
                 if p.append {
-                    self.rows.extend(p.rows.clone());
+                    self.rows.append(&mut p.rows);
                     p.rows = self.rows.clone();
-                    p.view = -1; // resta sulla pagina attuale
+                    self.local_likes(&mut p);
+                    // Resta sulla pagina attuale.
+                    p.view = -1;
+                    // Anche nella pagina mostrata, o tornandoci i brani caricati sparirebbero.
+                    if let Some(shown) = self.shown.as_mut() {
+                        shown.rows = p.rows.clone();
+                        shown.continuation = p.continuation.clone();
+                    }
                 } else {
+                    self.local_likes(&mut p);
                     self.rows = p.rows.clone();
                     self.rows_are_list = p.rows_are_list;
                     self.title = p
@@ -788,7 +948,12 @@ impl Engine {
                         .unwrap_or_else(|| p.title.clone());
                     self.shelves = p.shelves.clone();
                     // Cronologia per "Indietro": la pagina precedente va in pila.
-                    if let Some(prev) = self.shown.replace(p.clone()) {
+                    // La stessa pagina ricaricata (Home due volte) non conta come un passo.
+                    if let Some(prev) = self
+                        .shown
+                        .replace(p.clone())
+                        .filter(|prev| !prev.same_place(&p))
+                    {
                         self.history.push(prev);
                         if self.history.len() > 30 {
                             self.history.remove(0);
@@ -796,7 +961,13 @@ impl Engine {
                     }
                 }
                 p.can_back = !self.history.is_empty();
-                self.send(Update::Page(p));
+                // Chiesta prima di aprire le Impostazioni: resta sotto, senza chiuderle.
+                if self.in_settings.is_some_and(|at| gen <= at) {
+                    self.send(Update::CanBack(true));
+                } else {
+                    self.in_settings = None;
+                    self.send(Update::Page(p));
+                }
                 self.status("Pronto", false);
             }
             Err(e) => {
@@ -812,6 +983,21 @@ impl Engine {
                     false,
                 )
             }
+        }
+    }
+    /// Senza account i cuori vengono dai preferiti locali.
+    fn local_likes(&self, p: &mut Page) {
+        if self.tube.is_logged_in() {
+            return;
+        }
+        let favs: HashSet<&str> = self
+            .settings
+            .favorites
+            .iter()
+            .map(|s| s.video_id.as_str())
+            .collect();
+        for e in p.entries_mut() {
+            e.liked = favs.contains(e.id.as_str());
         }
     }
     // ----- Suggerimenti di ricerca (come SearchSuggest.svelte) -----
@@ -894,9 +1080,12 @@ impl Engine {
         if gen != self.library_gen || !self.tube.is_logged_in() {
             return;
         }
-        if let Ok(list) = r {
-            self.library = list.clone();
-            self.send(Update::Library(list));
+        match r {
+            Ok(list) => {
+                self.library = list.clone();
+                self.send(Update::Library(list, true));
+            }
+            Err(_) => self.send(Update::Library(self.library.clone(), true)),
         }
     }
     fn clear_cache(&mut self) {
@@ -918,7 +1107,12 @@ impl Engine {
             false,
         );
     }
+    /// Parte il brano `i`, scelto dall'utente o arrivato il suo turno.
     fn play(&mut self, i: usize) {
+        self.failures = 0;
+        self.start(i);
+    }
+    fn start(&mut self, i: usize) {
         if self.demo {
             self.status(
                 "Questa è un’anteprima grafica: i brani sono dimostrativi.",
@@ -934,10 +1128,9 @@ impl Engine {
             return;
         }
         self.current = Some(i);
-        self.generation += 1;
-        if let Some(t) = self.resolver.take() {
-            t.abort();
-        }
+        self.position = 0.0;
+        self.retried = None;
+        self.loaded = false;
         if let Some(p) = &self.player {
             let _ = p.stop();
         }
@@ -967,19 +1160,93 @@ impl Engine {
         }
         self.queue_update();
         self.status("Preparazione del flusso audio…", true);
+        self.prepare(song);
+        if i + QUEUE_AHEAD >= self.queue.len() {
+            self.load_queue(false);
+        }
+    }
+    /// Chiede un flusso per il brano attuale; la risposta arriva in `resolved`.
+    fn prepare(&mut self, song: SongItem) {
+        self.generation += 1;
+        if let Some(t) = self.resolver.take() {
+            t.abort();
+        }
         let gen = self.generation;
         let tube = self.tube.clone();
         let clients = self.clients.clone();
         let tx = self.cmd.clone();
         self.resolver = Some(tokio::spawn(async move {
-            let result =
-                tokio::time::timeout(Duration::from_secs(50), resolve(&tube, &clients, &song))
-                    .await
-                    .unwrap_or_else(|_| Err(anyhow!("Tempo scaduto. Riprova il brano.")));
+            let result = tokio::time::timeout(
+                Duration::from_secs(50),
+                stream::resolve(&tube, &clients, &song.video_id),
+            )
+            .await
+            .unwrap_or(Err(Failure::Offline));
             let _ = tx.send(Command::Resolved(gen, song, result));
         }));
     }
+    /// Riprende il brano attuale da dove era arrivato, con un flusso nuovo.
+    fn resume(&mut self) {
+        let Some(song) = self.current.and_then(|i| self.queue.get(i)).cloned() else {
+            return;
+        };
+        if self.demo || self.player.is_none() {
+            return;
+        }
+        self.loaded = false;
+        self.status("Riprendo il brano…", true);
+        self.prepare(song);
+    }
+    /// Il brano attuale non si riproduce: avanti con il prossimo, senza correre all'infinito.
+    fn skip_unplayable(&mut self) {
+        self.loaded = false;
+        self.failures += 1;
+        let title = self
+            .current
+            .and_then(|i| self.queue.get(i))
+            .map_or(String::new(), |s| s.title.clone());
+        self.playback_stopped();
+        if self.failures >= queue::MAX_FAILURES {
+            self.status(
+                "Troppi brani di fila non disponibili: mi fermo qui. Riprova tra poco.",
+                false,
+            );
+            return;
+        }
+        if self.advance() {
+            self.status(
+                format!("“{title}” non è disponibile: passo al successivo…"),
+                true,
+            );
+        } else {
+            self.status(
+                format!("“{title}” non è disponibile su YouTube Music."),
+                false,
+            );
+        }
+    }
+    fn playback_stopped(&mut self) {
+        self.loaded = false;
+        self.send(Update::Playing(false));
+        if let Some(d) = &self.discord {
+            d.set_playing(false);
+        }
+    }
+    /// Errore a metà brano: URL scaduto o rete caduta. Si riprova una volta dallo stesso punto.
+    fn track_failed(&mut self) {
+        if !self.loaded {
+            return; // errore del brano precedente
+        }
+        if self.retried.is_some() {
+            self.skip_unplayable();
+        } else {
+            self.retried = Some(self.position);
+            self.resume();
+        }
+    }
     fn stop_playback(&mut self) {
+        self.loaded = false;
+        self.position = 0.0;
         self.generation += 1;
         if let Some(t) = self.resolver.take() {
             t.abort();
@@ -1031,13 +1298,18 @@ impl Engine {
         self.status("Messo in coda.", false);
     }
     fn back(&mut self) {
-        let Some(page) = self.history.pop() else {
+        // Dalle Impostazioni si torna alla pagina che c'era sotto, non a quella prima.
+        let under = self.shown.clone().filter(|_| self.in_settings.is_some());
+        let Some(page) = under.or_else(|| self.history.pop()) else {
             return;
         };
+        self.in_settings = None;
         self.page_gen += 1; // una pagina in caricamento non deve sovrascrivere quella ripresa
         if let Some(t) = self.browser_task.take() {
             t.abort();
         }
+        let mut page = page;
+        self.local_likes(&mut page);
         self.rows = page.rows.clone();
         self.rows_are_list = page.rows_are_list;
         self.shelves = page.shelves.clone();
@@ -1051,7 +1323,6 @@ impl Engine {
             .as_ref()
             .map(|h| h.title.clone())
             .unwrap_or_else(|| page.title.clone());
-        let mut page = page;
         page.can_back = !self.history.is_empty();
         page.view = if page.view < 0 {
             pages::VIEW_DETAIL
@@ -1064,6 +1335,11 @@ impl Engine {
     }
     /// Una nuova coda (brano, playlist, album): la riproduzione casuale della precedente non vale più.
     fn new_context(&mut self) {
+        self.context += 1;
+        self.queue_more = None;
+        if let Some(t) = self.more_task.take() {
+            t.abort();
+        }
         if self.unshuffled.take().is_some() {
             self.send(Update::Shuffle(false));
         }
@@ -1093,51 +1369,174 @@ impl Engine {
         self.queue_update();
     }
     fn track_ended(&mut self) {
-        let Some(i) = self.current else {
-            return;
-        };
-        if self.repeat == 2 {
-            self.play(i);
-        } else if i + 1 < self.queue.len() {
-            self.play(i + 1);
-        } else if self.repeat == 1 && !self.queue.is_empty() {
-            self.play(0);
-        } else if self.settings.autoplay {
-            // Riproduzione automatica: la radio dell'ultimo brano continua la coda.
-            self.fetch_radio(true);
-        } else {
-            self.status("Fine della coda.", false);
+        if !self.loaded {
+            return; // fine del brano precedente, mentre si prepara quello nuovo
+        }
+        self.loaded = false;
+        self.position = 0.0;
+        match self.current {
+            Some(i) if self.repeat == 2 => self.start(i),
+            _ => {
+                self.advance();
+            }
         }
     }
-    fn resolved(&mut self, gen: u64, song: SongItem, r: Result<Stream>) {
+    /// Passa al brano dopo quello attuale, dalla coda, dal resto della playlist o dalla radio.
+    /// `false` se non c'è altro.
+    fn advance(&mut self) -> bool {
+        let Some(i) = self.current else {
+            return false;
+        };
+        match queue::after(
+            i,
+            self.queue.len(),
+            self.repeat,
+            self.queue_more.is_some(),
+            self.settings.autoplay,
+        ) {
+            Next::Play(n) => self.start(n),
+            Next::LoadMore => self.load_queue(true),
+            Next::Radio => self.fetch_radio(true),
+            Next::End => {
+                self.status("Fine della coda.", false);
+                return false;
+            }
+        }
+        true
+    }
+    fn skip(&mut self, delta: i32) {
+        self.failures = 0;
+        match self.current {
+            _ if self.queue.is_empty() => {}
+            None => self.play(0),
+            Some(_) if delta > 0 => {
+                self.advance();
+            }
+            Some(i) => self.play(i.saturating_sub(1)),
+        }
+    }
+    fn toggle(&mut self) {
+        if self.current.is_none() {
+            if !self.queue.is_empty() {
+                self.play(0);
+            }
+            return;
+        }
+        if self.loaded {
+            if let Some(p) = &self.player {
+                if p.toggle().is_err() {
+                    self.status(
+                        "Riproduzione non disponibile. Seleziona nuovamente il brano.",
+                        false,
+                    );
+                }
+            }
+        } else if self.resolver.as_ref().is_none_or(|t| t.is_finished()) {
+            // Brano finito o interrotto: mpv non ha più nulla da mettere in pausa, si riparte.
+            self.failures = 0;
+            self.retried = None;
+            self.resume();
+        }
+    }
+    fn seek(&mut self, s: f64) {
+        if !s.is_finite() || !self.loaded {
+            return;
+        }
+        let s = s.max(0.0);
+        if let Some(p) = &self.player {
+            if p.seek(s).is_ok() {
+                // Subito anche nella barra, che altrimenti torna un attimo indietro.
+                self.position = s;
+                self.send(Update::Position(s));
+            }
+        }
+    }
+    fn resolved(&mut self, gen: u64, song: SongItem, r: Result<Stream, Failure>) {
         if gen != self.generation {
             return;
         }
-        match r {
-            Ok(stream) => {
-                let url = crate::audioproxy::register(&stream.url, &stream.headers)
-                    .unwrap_or(stream.url);
-                let headers = if url.starts_with("http://127.0.0.1:") {
-                    HashMap::new()
-                } else {
-                    stream.headers
-                };
-                if let Some(p) = &self.player {
-                    match p.load(&url, &headers).and_then(|_| p.play()) {
-                        Ok(_) => {
-                            if let Some(d) = &self.discord {
-                                d.set_track(&song);
-                            }
-                            self.status("Riproduzione", false);
-                        }
-                        Err(_) => self.status("Impossibile avviare l’audio.", false),
-                    }
+        let stream = match r {
+            Ok(s) => s,
+            Err(Failure::Unavailable) => return self.skip_unplayable(),
+            Err(Failure::Offline) => {
+                self.playback_stopped();
+                self.status(
+                    "YouTube Music non risponde. Controlla la connessione e premi Riproduci.",
+                    false,
+                );
+                return;
+            }
+        };
+        // Una playlist HLS va diretta a mpv: il proxy serve un file solo, a pezzi.
+        let proxied = (!player::is_hls(&stream.url))
+            .then(|| crate::audioproxy::register(&stream.url, &stream.headers))
+            .flatten();
+        let (url, headers) = match proxied {
+            Some(url) => (url, HashMap::new()),
+            None => (stream.url, stream.headers),
+        };
+        let start = Some(self.position).filter(|p| *p > 1.0);
+        let Some(p) = &self.player else {
+            return;
+        };
+        match p.load(&url, &headers, start).and_then(|_| p.play()) {
+            Ok(_) => {
+                self.loaded = true;
+                if let Some(d) = &self.discord {
+                    d.set_track(&song);
+                }
+                self.status("Riproduzione", false);
+            }
+            Err(_) => {
+                self.playback_stopped();
+                self.status("Impossibile avviare l’audio.", false);
+            }
+        }
+    }
+    fn player_event(&mut self, event: PlayerEvent) {
+        match event {
+            // Finché il brano nuovo non è caricato, posizione e durata sono di quello vecchio.
+            PlayerEvent::Position(_) | PlayerEvent::Duration(_) if !self.loaded => {}
+            PlayerEvent::Position(s) => {
+                self.position = s;
+                // mpv segnala lo 0 anche per un brano che poi non parte.
+                if s > 0.5 {
+                    self.failures = 0;
+                }
+                if self.retried.is_some_and(|at| s > at + 20.0) {
+                    self.retried = None;
+                }
+                self.send(Update::Position(s));
+                if let Some(d) = &self.discord {
+                    d.set_position(s);
                 }
             }
-            Err(_) => self.status(
-                "Stream YouTube non disponibile. Questa versione non include ancora l’estrazione web completa.",
-                false,
-            ),
+            PlayerEvent::Duration(s) => {
+                self.send(Update::Duration(s));
+                if let Some(d) = &self.discord {
+                    d.set_duration(s);
+                }
+            }
+            PlayerEvent::Playing(on) => {
+                self.send(Update::Playing(on));
+                if let Some(d) = &self.discord {
+                    d.set_playing(on);
+                }
+            }
+            PlayerEvent::TrackEnded => self.track_ended(),
+            PlayerEvent::TrackFailed(e) | PlayerEvent::Error(e) => {
+                tracing::debug!(error = %e, "brano interrotto");
+                self.track_failed();
+            }
+            PlayerEvent::AudioDeviceLost => {
+                if self.loaded {
+                    self.playback_stopped();
+                    self.status(
+                        "Dispositivo audio non disponibile. Ricollegalo e premi Riproduci.",
+                        false,
+                    );
+                }
+            }
         }
     }
     fn toggle_favorite(&mut self, song: SongItem) {
@@ -1152,6 +1551,13 @@ impl Engine {
             self.settings.favorites.push(song);
         }
         self.persist();
+        let mut shown = self.shown.take();
+        if let Some(p) = shown.as_mut() {
+            self.local_likes(p);
+            self.rows = p.rows.clone();
+            self.shelves = p.shelves.clone();
+        }
+        self.shown = shown;
         self.send(Update::Favorites(
             self.settings
                 .favorites
@@ -1189,10 +1595,13 @@ impl Engine {
     fn rate_ready(&mut self, id: String, rating: Rating, r: Result<()>) {
         match r {
             Ok(_) => {
+                // Anche nelle pagine della cronologia, o con Indietro tornerebbe il cuore vecchio.
+                let pages = self.shown.iter_mut().chain(self.history.iter_mut());
                 for e in self
                     .rows
                     .iter_mut()
                     .chain(self.shelves.iter_mut().flat_map(|s| s.items.iter_mut()))
+                    .chain(pages.flat_map(Page::entries_mut))
                 {
                     if e.id == id {
                         e.liked = rating == Rating::Like;
@@ -1201,7 +1610,11 @@ impl Engine {
                         }
                     }
                 }
-                for s in &mut self.queue {
+                for s in self
+                    .queue
+                    .iter_mut()
+                    .chain(self.unshuffled.iter_mut().flatten())
+                {
                     if s.video_id == id {
                         s.rating = Some(rating);
                     }
@@ -1286,13 +1699,15 @@ impl Engine {
         if gen != self.auth_gen {
             return;
         }
-        let offline = matches!(&r, Err(innertube::Error::Http(e)) if e.status().is_none());
+        let offline = matches!(&r, Err(e) if temporary(e));
         match r {
             Ok(account) if account.name.is_some() => {
                 tube.set_data_sync_id(account.data_sync_id);
                 tube.set_visitor_data(account.visitor_data);
                 self.tube = tube;
                 self.saved_jar = None;
+                // Le pagine di prima sono di un altro account, o di nessuno.
+                self.forget_pages();
                 let saved = self.save_session();
                 let name = account.name.unwrap_or_default();
                 if saved && self.settings.account_name.as_deref() != Some(name.as_str()) {
@@ -1310,7 +1725,7 @@ impl Engine {
                         let _ = tx.send(Update::Avatar(fetch_avatar(&url, &data).await));
                     });
                 }
-                self.send(Update::LoginPending(false));
+                self.login_over();
                 self.status(
                     match (origin, saved) {
                         (Origin::Restore | Origin::RestoreRetry, _) => {
@@ -1327,13 +1742,13 @@ impl Engine {
                 self.load_library();
             }
             _ => {
-                self.send(Update::LoginPending(false));
+                self.login_over();
                 match origin {
-                    Origin::Restore if offline => {
+                    Origin::Restore | Origin::RestoreRetry if offline => {
                         // La sessione resta salvata, ma senza verifica non si mostra collegati.
                         self.send(Update::Account("Accedi".into(), false));
                         self.status(
-                            "Nessuna connessione: l’accesso salvato verrà riprovato al prossimo avvio.",
+                            "YouTube Music non risponde: l’accesso salvato si riprova aprendo la Libreria.",
                             false,
                         );
                         self.browse(0);
@@ -1348,7 +1763,7 @@ impl Engine {
                         self.browse(0);
                     }
                     _ if offline => self.status(
-                        "Nessuna connessione: impossibile verificare l’account.",
+                        "YouTube Music non risponde: impossibile verificare l’account ora.",
                         false,
                     ),
                     _ => self.status(
@@ -1358,6 +1773,19 @@ impl Engine {
                 }
             }
         }
+    }
+    /// La verifica è finita; se però è aperta la finestra di Google, quella è ancora in corso.
+    fn login_over(&self) {
+        if self.window_task.is_none() {
+            self.send(Update::LoginPending(false));
+        }
+    }
+    /// Dimentica le pagine aperte: con Indietro non devono riapparire quelle di un altro account.
+    fn forget_pages(&mut self) {
+        self.history.clear();
+        self.shown = None;
+        self.continuation = None;
+        self.cancel_suggestions();
     }
     fn restore_refresh(&mut self, stored: String) {
         self.auth_gen += 1;
@@ -1453,6 +1881,11 @@ impl Engine {
         // `kill_on_drop`: interrompere il task chiude anche la finestra di Google.
         if let Some(t) = self.window_task.take() {
             t.abort();
+        } else if let Some(t) = self.login_task.take() {
+            // Finestra già chiusa, account in verifica: va fermata anche quella, o l'accesso
+            // annullato si completerebbe lo stesso.
+            self.auth_gen += 1;
+            t.abort();
         }
         self.send(Update::LoginPending(false));
         self.status("Accesso annullato.", false);
@@ -1526,7 +1959,12 @@ impl Engine {
     fn logout(&mut self) {
         self.stop_playback();
         self.queue.clear();
+        self.new_context();
+        self.send(Update::QueueSource(String::new()));
         self.queue_update();
+        self.forget_pages();
+        self.library_gen += 1;
+        self.in_settings = None;
         self.auth_gen += 1;
         self.page_gen += 1;
         self.window_gen += 1;
@@ -1555,7 +1993,7 @@ impl Engine {
         self.rows.clear();
         self.shelves.clear();
         self.library.clear();
-        self.send(Update::Library(vec![]));
+        self.send(Update::Library(vec![], false));
         self.send(Update::Page(Page {
             view: pages::VIEW_HOME,
             title: "Account disconnesso".into(),
@@ -1611,45 +2049,19 @@ impl Engine {
                                 None => {}
                             }
                         }
-                        Command::RadioReady(gen, then_play, r) => self.radio_ready(gen, then_play, r),
+                        Command::RadioReady(context, gen, then_play, r) => self.radio_ready(context, gen, then_play, r),
                         Command::PlayQueue(i) => self.play(i),
                         Command::Remove(i) => self.remove(i),
-                        Command::Skip(delta) => {
-                            if !self.queue.is_empty() {
-                                let i = self.current.map_or(0, |i| {
-                                    (i as i32 + delta).clamp(0, self.queue.len() as i32 - 1) as usize
-                                });
-                                if delta > 0 && self.current == Some(self.queue.len() - 1) && self.settings.autoplay {
-                                    self.fetch_radio(true);
-                                } else {
-                                    self.play(i);
-                                }
-                            }
-                        }
-                        Command::Toggle => {
-                            if self.current.is_none() {
-                                if !self.queue.is_empty() {
-                                    self.play(0);
-                                }
-                            } else if let Some(p) = &self.player {
-                                if p.toggle().is_err() {
-                                    self.status("Riproduzione non disponibile. Seleziona nuovamente il brano.", false);
-                                }
-                            }
-                        }
-                        Command::Seek(s) => {
-                            if s.is_finite() {
-                                if let Some(p) = &self.player {
-                                    let _ = p.seek(s.max(0.0));
-                                }
-                            }
-                        }
+                        Command::Skip(delta) => self.skip(delta),
+                        Command::Toggle => self.toggle(),
+                        Command::Seek(s) => self.seek(s),
+                        Command::QueueMore(context, gen, then_play, r) => self.queue_loaded(context, gen, then_play, r),
                         Command::Volume(v) => {
                             self.settings.volume = v.clamp(0, 100);
                             if let Some(p) = &self.player {
                                 let _ = p.set_volume(self.settings.volume);
                             }
-                            self.persist();
+                            self.save_at = Some(tokio::time::Instant::now() + SAVE_DELAY);
                         }
                         Command::Discord(on) => {
                             self.settings.discord = on;
@@ -1725,35 +2137,11 @@ impl Engine {
                 },
                 event = async { match self.events.as_mut() { Some(rx) => rx.recv().await, None => std::future::pending().await } } => {
                     match event {
-                        Some(PlayerEvent::Position(s)) => {
-                            self.send(Update::Position(s));
-                            if let Some(d) = &self.discord {
-                                d.set_position(s);
-                            }
-                        }
-                        Some(PlayerEvent::Duration(s)) => {
-                            self.send(Update::Duration(s));
-                            if let Some(d) = &self.discord {
-                                d.set_duration(s);
-                            }
-                        }
-                        Some(PlayerEvent::Playing(on)) => {
-                            self.send(Update::Playing(on));
-                            if let Some(d) = &self.discord {
-                                d.set_playing(on);
-                            }
-                        }
-                        Some(PlayerEvent::TrackEnded) => self.track_ended(),
-                        Some(PlayerEvent::TrackFailed(_) | PlayerEvent::Error(_) | PlayerEvent::AudioDeviceLost) => {
-                            self.send(Update::Playing(false));
-                            if let Some(d) = &self.discord {
-                                d.set_playing(false);
-                            }
-                            self.status("Audio interrotto. Riprova il brano o controlla il dispositivo audio.", false);
-                        }
+                        Some(e) => self.player_event(e),
                         None => self.events = None,
                     }
                 }
+                _ = async { match self.save_at { Some(at) => tokio::time::sleep_until(at).await, None => std::future::pending().await } } => self.persist(),
             }
         }
         for t in [
@@ -1764,6 +2152,7 @@ impl Engine {
             self.heal_task.take(),
             self.suggest_task.take(),
             self.radio_task.take(),
+            self.more_task.take(),
         ]
         .into_iter()
         .flatten()
@@ -1780,48 +2169,12 @@ impl Engine {
     }
 }
 
-async fn resolve(tube: &InnerTube, clients: &Clients, song: &SongItem) -> Result<Stream> {
-    // Phase 0.1: preserve upstream direct-client path and its pure Rust fallback.
-    // Web cipher / PoToken pipeline still lives in the original Tauri application.
-    if let Some(client) = clients.get("VISIONOS") {
-        if let Ok(p) =
-            innertube::without_healing(tube.player(client, &song.video_id, None, None, None)).await
-        {
-            if let Some(format) = p
-                .streaming_data
-                .as_ref()
-                .and_then(|s| innertube::find_format(s, innertube::AudioQuality::High))
-            {
-                if let Some(url) = format.direct_url() {
-                    let mut headers = HashMap::new();
-                    headers.insert("User-Agent".into(), client.user_agent.clone());
-                    if let Ok(r) = crate::http::client()
-                        .get(url)
-                        .header("User-Agent", &client.user_agent)
-                        .header("Range", "bytes=0-0")
-                        .send()
-                        .await
-                    {
-                        if r.status().is_success() {
-                            return Ok(Stream {
-                                url: url.into(),
-                                headers,
-                            });
-                        }
-                    }
-                }
-            }
-        }
-    }
-    let stream = innertube::rustypipe_fallback::resolve(&song.video_id, true).await?;
-    Ok(Stream {
-        url: stream.url,
-        headers: HashMap::new(),
-    })
+/// L'errore riguarda la rete o YouTube in questo momento, non l'accesso: una sessione salvata non
+/// va buttata per un errore 503.
+fn temporary(e: &innertube::Error) -> bool {
+    matches!(e, innertube::Error::Http(e)
+        if e.status().is_none_or(|s| s.is_server_error() || s.as_u16() == 429))
 }
-/// Scarica le miniature (solo dagli host immagini di YouTube, mai con i cookie dell'account) e
-/// ne salva due versioni: 240 px per schede e testate, 96 px per righe, coda e barra laterale.
-/// Rimpicciolire di 5 volte un'immagine in tempo reale produce aliasing; così no.
 // ----- Commenti del brano in ascolto (stato in `comments.rs`) -----
 impl Engine {
     fn current_video(&self) -> Option<String> {
@@ -2204,7 +2557,19 @@ impl Engine {
             }
             Err(e) => {
                 tracing::debug!(error = %e, "commento non pubblicato");
-                self.status("Commento non pubblicato: riprova tra poco.", false);
+                let lost = matches!(
+                    e.downcast_ref::<innertube::Error>(),
+                    Some(innertube::Error::WriteUncertain)
+                );
+                self.status(
+                    if lost {
+                        // Partito, ma la risposta si è persa: riprovare alla cieca lo duplica.
+                        "Connessione caduta durante l’invio: controlla i commenti più recenti prima di riprovare."
+                    } else {
+                        "Commento non pubblicato: riprova tra poco."
+                    },
+                    false,
+                );
             }
         }
         self.comments_ui(false);
@@ -2223,6 +2588,9 @@ fn cover_files(cache: &std::path::Path, url: &str) -> (PathBuf, PathBuf) {
     )
 }
 
+/// Scarica le miniature (solo dagli host immagini di YouTube, mai con i cookie dell'account) e
+/// ne salva due versioni: 240 px per schede e testate, 96 px per righe, coda e barra laterale.
+/// Rimpicciolire di 5 volte un'immagine in tempo reale produce aliasing; così no.
 async fn covers_for(
     urls: Vec<String>,
     data: &std::path::Path,
@@ -2241,8 +2609,9 @@ async fn covers_for(
                 if big.exists() && small.exists() {
                     return Some((url, (big, small)));
                 }
-                let img = if big.exists() {
-                    image::open(&big).ok()?
+                // Un file illeggibile (scrittura interrotta) si riscarica.
+                let img = if let Ok(img) = image::open(&big) {
+                    img
                 } else {
                     // Prima la versione grande chiesta al server, poi l'URL originale.
                     let mut got = None;
@@ -2256,12 +2625,11 @@ async fn covers_for(
                     // Le miniature video sono 16:9: ritaglio centrale quadrato come le copertine.
                     let side = img.width().min(img.height()).clamp(1, 240);
                     let img = img.resize_to_fill(side, side, image::imageops::FilterType::Lanczos3);
-                    img.save(&big).ok()?;
+                    save_image(&img, &big, image::ImageFormat::Png)?;
                     img
                 };
-                img.resize_to_fill(96, 96, image::imageops::FilterType::Lanczos3)
-                    .save(&small)
-                    .ok()?;
+                let tiny = img.resize_to_fill(96, 96, image::imageops::FilterType::Lanczos3);
+                save_image(&tiny, &small, image::ImageFormat::Png)?;
                 Some((url, (big, small)))
             }
         })
@@ -2278,12 +2646,33 @@ async fn covers_for(
         if paths.len() > 1600 {
             paths.sort_by_key(|e| e.0);
             let n = paths.len() - 1600;
-            for (_, path) in paths.into_iter().take(n) {
+            // Mai quelle appena chieste: una pagina piena di copertine vecchie le perderebbe subito.
+            let wanted: HashSet<&PathBuf> = results.values().flat_map(|(b, s)| [b, s]).collect();
+            let old = paths.into_iter().map(|e| e.1);
+            for path in old.filter(|p| !wanted.contains(p)).take(n) {
                 let _ = std::fs::remove_file(path);
             }
         }
     }
     results
+}
+
+/// Salva un'immagine senza che un altro la possa leggere a metà: file provvisorio, poi scambio.
+fn save_image(
+    img: &image::DynamicImage,
+    path: &std::path::Path,
+    format: image::ImageFormat,
+) -> Option<()> {
+    let tmp = path.with_extension(format!("{:x}.tmp", rand::random::<u64>()));
+    let saved = img
+        .save_with_format(&tmp, format)
+        .is_ok()
+        .then(|| std::fs::rename(&tmp, path).ok())
+        .flatten();
+    if saved.is_none() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    saved
 }
 
 /// Scarica e decodifica un'immagine dagli host di YouTube (mai con i cookie dell'account).
@@ -2333,7 +2722,7 @@ async fn fetch_avatar(url: &str, data: &std::path::Path) -> Option<PathBuf> {
     }
     let img = img?.resize_to_fill(96, 96, image::imageops::FilterType::Lanczos3);
     let path = data.join("avatar.png");
-    img.save(&path).ok()?;
+    save_image(&img, &path, image::ImageFormat::Png)?;
     Some(path)
 }
 
@@ -2452,10 +2841,8 @@ async fn fetch_art(url: &str, data: &std::path::Path) -> Option<(PathBuf, [u8; 3
         let side = img.width().min(img.height()).clamp(1, 720);
         let square = img.resize_to_fill(side, side, image::imageops::FilterType::Lanczos3);
         let tint = colour(&square);
-        if image::DynamicImage::ImageRgb8(square.to_rgb8())
-            .save(&path)
-            .is_err()
-        {
+        let square = image::DynamicImage::ImageRgb8(square.to_rgb8());
+        if save_image(&square, &path, image::ImageFormat::Jpeg).is_none() {
             continue;
         }
         // Cache limitata: le copertine grandi più vecchie se ne vanno oltre le 120.
@@ -2475,4 +2862,304 @@ async fn fetch_art(url: &str, data: &std::path::Path) -> Option<(PathBuf, [u8; 3
         return Some((path, tint));
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc::Receiver;
+
+    struct Bench {
+        app: Engine,
+        ui: Receiver<Update>,
+        _cmd: UnboundedReceiver<Command>,
+        dir: PathBuf,
+    }
+    impl Drop for Bench {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+    impl Bench {
+        /// L'app senza GUI, con libmpv vero ma muto. La rete non serve: le risposte si danno a mano.
+        fn new() -> Self {
+            let dir = std::env::temp_dir().join(format!("ambra-test-{:x}", rand::random::<u64>()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let (tx, ui) = std::sync::mpsc::channel();
+            let (cmd, rx) = tokio::sync::mpsc::unbounded_channel();
+            let player = Player::with_options(&dir.to_string_lossy(), &[("ao", "null")]).unwrap();
+            let app = Engine::new(
+                Settings::default(),
+                dir.clone(),
+                false,
+                tx,
+                cmd,
+                Some(player),
+                None,
+            );
+            Self {
+                app,
+                ui,
+                _cmd: rx,
+                dir,
+            }
+        }
+        fn fails(&mut self, why: Failure) {
+            let gen = self.app.generation;
+            self.app.resolved(gen, song("x"), Err(why));
+        }
+        fn statuses(&self) -> Vec<String> {
+            self.ui
+                .try_iter()
+                .filter_map(|u| match u {
+                    Update::Status(s, _) => Some(s),
+                    _ => None,
+                })
+                .collect()
+        }
+        fn page(&mut self, p: Page) {
+            self.app.page_gen += 1;
+            self.app.page_ready(self.app.page_gen, Ok(p));
+        }
+    }
+    fn song(id: &str) -> SongItem {
+        SongItem {
+            video_id: id.into(),
+            title: id.into(),
+            ..Default::default()
+        }
+    }
+    fn list(title: &str, ids: &[&str], token: Option<&str>) -> Page {
+        Page {
+            view: pages::VIEW_DETAIL,
+            title: title.into(),
+            rows: ids.iter().map(|i| Entry::song(song(i))).collect(),
+            rows_are_list: true,
+            continuation: token.map(Into::into),
+            ..Default::default()
+        }
+    }
+    fn ids(q: &[SongItem]) -> Vec<&str> {
+        q.iter().map(|s| s.video_id.as_str()).collect()
+    }
+
+    #[tokio::test]
+    async fn an_unplayable_track_is_skipped() {
+        let mut b = Bench::new();
+        b.page(list("P", &["a", "b", "c"], None));
+        b.app.open_row(0);
+        b.fails(Failure::Unavailable);
+        assert_eq!(b.app.current, Some(1));
+        // Senza rete invece si resta lì, e Riproduci riprova lo stesso brano.
+        b.fails(Failure::Offline);
+        assert_eq!(b.app.current, Some(1));
+        assert!(b.statuses().last().unwrap().contains("connessione"));
+        // Il compito finto non è finito da solo: lo si chiude come farebbe la risposta vera.
+        b.app.resolver.take().unwrap().abort();
+        let gen = b.app.generation;
+        b.app.toggle();
+        assert_eq!(b.app.current, Some(1));
+        assert!(b.app.generation > gen);
+    }
+
+    #[tokio::test]
+    async fn skipping_gives_up_after_a_few_failures() {
+        let mut b = Bench::new();
+        let all: Vec<String> = (0..20).map(|i| i.to_string()).collect();
+        let refs: Vec<&str> = all.iter().map(String::as_str).collect();
+        b.page(list("P", &refs, None));
+        b.app.open_row(0);
+        for _ in 0..queue::MAX_FAILURES {
+            b.fails(Failure::Unavailable);
+        }
+        assert_eq!(b.app.current, Some(queue::MAX_FAILURES as usize - 1));
+        assert!(b.statuses().last().unwrap().contains("mi fermo"));
+    }
+
+    #[tokio::test]
+    async fn events_of_the_previous_track_are_ignored() {
+        let mut b = Bench::new();
+        b.page(list("P", &["a", "b", "c"], None));
+        b.app.open_row(1);
+        // Il brano b si sta ancora preparando: la fine di quello prima non deve saltarlo.
+        b.app.player_event(PlayerEvent::TrackEnded);
+        b.app.player_event(PlayerEvent::TrackFailed("x".into()));
+        b.app.player_event(PlayerEvent::Position(99.0));
+        assert_eq!(b.app.current, Some(1));
+        assert_eq!(b.app.position, 0.0);
+    }
+
+    #[tokio::test]
+    async fn an_interrupted_track_resumes_once_where_it_was() {
+        let mut b = Bench::new();
+        b.page(list("P", &["a", "b"], None));
+        b.app.open_row(0);
+        b.app.loaded = true;
+        b.app.player_event(PlayerEvent::Position(42.0));
+        b.app.player_event(PlayerEvent::TrackFailed("rete".into()));
+        assert_eq!((b.app.current, b.app.position), (Some(0), 42.0));
+        b.app.loaded = true;
+        b.app.player_event(PlayerEvent::TrackFailed("rete".into()));
+        assert_eq!(b.app.current, Some(1), "alla seconda si passa oltre");
+        assert_eq!(b.app.position, 0.0);
+    }
+
+    #[tokio::test]
+    async fn a_long_playlist_keeps_filling_the_queue() {
+        let mut b = Bench::new();
+        b.page(list("P", &["a", "b"], Some("T1")));
+        b.app.open_row(1);
+        let (ctx, gen) = (b.app.context, b.app.generation);
+        // Finita la coda si aspetta la pagina, poi si prosegue con il suo primo brano.
+        b.app.loaded = true;
+        b.app.player_event(PlayerEvent::TrackEnded);
+        assert_eq!(b.app.current, Some(1));
+        b.app
+            .queue_loaded(ctx, gen, true, Ok((vec![song("c"), song("d")], None)));
+        assert_eq!(ids(&b.app.queue), ["a", "b", "c", "d"]);
+        assert_eq!(b.app.current, Some(2));
+        assert_eq!(b.app.queue_more, None);
+        // Una pagina della coda precedente non entra in quella nuova.
+        b.app.play_song(song("z"));
+        b.app
+            .queue_loaded(ctx, gen, false, Ok((vec![song("e")], None)));
+        assert_eq!(ids(&b.app.queue), ["z"]);
+    }
+
+    #[tokio::test]
+    async fn the_radio_fills_the_queue_even_if_the_first_track_was_resumed() {
+        let mut b = Bench::new();
+        b.app.play_song(song("a"));
+        let (ctx, gen) = (b.app.context, b.app.generation);
+        b.app.loaded = true;
+        b.app.track_failed();
+        b.app
+            .radio_ready(ctx, gen, false, Ok(vec![song("a"), song("b")]));
+        assert_eq!(ids(&b.app.queue), ["a", "b"]);
+    }
+
+    #[tokio::test]
+    async fn repeat_all_wins_over_the_radio_on_next() {
+        let mut b = Bench::new();
+        b.page(list("P", &["a", "b"], None));
+        b.app.open_row(1);
+        b.app.repeat = 1;
+        b.app.skip(1);
+        assert_eq!(b.app.current, Some(0));
+    }
+
+    #[tokio::test]
+    async fn a_failed_load_more_can_be_retried() {
+        let mut b = Bench::new();
+        b.page(list("P", &["a"], Some("T1")));
+        b.app.more();
+        let gen = b.app.page_gen;
+        b.app.page_ready(gen, Err(anyhow!("rete")));
+        assert_eq!(b.app.continuation.as_deref(), Some("T1"));
+        // E i brani caricati restano tornando indietro.
+        b.page(Page {
+            append: true,
+            ..list("", &["b"], Some("T2"))
+        });
+        b.page(list("Altra", &["x"], None));
+        b.app.back();
+        assert_eq!(b.app.rows.len(), 2);
+        assert_eq!(b.app.continuation.as_deref(), Some("T2"));
+    }
+
+    #[tokio::test]
+    async fn back_from_settings_returns_to_the_page_underneath() {
+        let mut b = Bench::new();
+        b.page(list("Uno", &["a"], None));
+        b.page(list("Due", &["b"], None));
+        b.app.browse(pages::VIEW_SETTINGS);
+        b.app.back();
+        assert_eq!(b.app.title, "Due");
+        b.app.back();
+        assert_eq!(b.app.title, "Uno");
+    }
+
+    #[tokio::test]
+    async fn a_page_asked_before_settings_does_not_close_them() {
+        let mut b = Bench::new();
+        b.page(list("Uno", &["a"], None));
+        b.app.page_gen += 1;
+        b.app.browse(pages::VIEW_SETTINGS);
+        let _ = b.ui.try_iter().count();
+        b.app
+            .page_ready(b.app.page_gen, Ok(list("Due", &["b"], None)));
+        assert!(!b.ui.try_iter().any(|u| matches!(u, Update::Page(_))));
+        b.app.back();
+        assert_eq!(b.app.title, "Due");
+    }
+
+    #[tokio::test]
+    async fn logging_out_forgets_the_account_pages() {
+        let mut b = Bench::new();
+        b.page(list("Privata", &["a"], Some("T")));
+        b.page(list("Privata 2", &["b"], None));
+        b.app.logout();
+        b.app.back();
+        assert!(b.app.shown.is_none() && b.app.rows.is_empty());
+        assert_eq!(b.app.continuation, None);
+    }
+
+    #[tokio::test]
+    async fn reloading_the_same_page_is_not_a_step_back() {
+        let mut b = Bench::new();
+        b.page(list("Uno", &["a"], None));
+        b.page(list("Uno", &["a"], None));
+        assert!(b.app.history.is_empty());
+    }
+
+    #[tokio::test]
+    async fn local_hearts_follow_the_favourites_everywhere() {
+        let mut b = Bench::new();
+        b.page(list("Uno", &["a"], None));
+        b.app.toggle_favorite(song("a"));
+        assert!(b.app.rows[0].liked);
+        b.page(list("Due", &["b"], None));
+        b.app.toggle_favorite(song("a"));
+        b.app.back();
+        assert!(!b.app.rows[0].liked);
+    }
+
+    #[test]
+    fn damaged_settings_keep_what_is_readable() {
+        let dir = std::env::temp_dir().join(format!("ambra-set-{:x}", rand::random::<u64>()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut s = Settings {
+            volume: 33,
+            favorites: vec![song("a"), song("b")],
+            ..Default::default()
+        };
+        s.save(&dir).unwrap();
+        s.volume = 34;
+        s.save(&dir).unwrap();
+        assert_eq!(Settings::load(&dir).volume, 34);
+        // Una voce del tipo sbagliato e un preferito illeggibile non portano via il resto.
+        let path = dir.join("settings.json");
+        let mut v: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        v["theme"] = 7.into();
+        v["favorites"].as_array_mut().unwrap().push(5.into());
+        std::fs::write(&path, v.to_string()).unwrap();
+        let got = Settings::load(&dir);
+        assert_eq!((got.volume, got.theme.as_str()), (34, "dark"));
+        assert_eq!(ids(&got.favorites), ["a", "b"]);
+        assert!(dir.join("settings.rovinato.json").exists());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn a_damaged_cover_is_not_left_behind() {
+        let dir = std::env::temp_dir().join(format!("ambra-img-{:x}", rand::random::<u64>()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let img = image::DynamicImage::new_rgb8(4, 4);
+        let path = dir.join("c.png");
+        save_image(&img, &path, image::ImageFormat::Png).unwrap();
+        assert!(image::open(&path).is_ok());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }
