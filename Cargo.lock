@@ -70,7 +70,7 @@ checksum = "57b212daf2e827b1ccdd778b7eb48ba433e58cb0e4f27b43cd6b7a608425a014"
 
 [[package]]
 name = "ambramusic"
-version = "0.5.10"
+version = "0.5.11"
 dependencies = [
  "anyhow",
  "directories",
@@ -2943,7 +2943,7 @@ dependencies = [
 
 [[package]]
 name = "innertube"
-version = "0.5.10"
+version = "0.5.11"
 dependencies = [
  "base64 0.22.1",
  "futures-util",
@@ -4397,7 +4397,7 @@ checksum = "b4596b6d070b27117e987119b4dac604f3c58cfb0b191112e24771b2faeac1a6"
 
 [[package]]
 name = "player"
-version = "0.5.10"
+version = "0.5.11"
 dependencies = [
  "tokio",
 ]

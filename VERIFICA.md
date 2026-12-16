@@ -1,4 +1,12 @@
-# Verifica AmbraMusic 0.5.10
+# Verifica AmbraMusic 0.5.11
+
+## Audio a scatti — 0.5.11, 2026-12-16
+
+- Misura (`cargo test --release starvation -- --ignored --nocapture`): flusso del proxy audio da un server locale a 1 MB/s, con il lavoro delle copertine di una pagina (24 immagini 1280×720, 8 alla volta) su 2 thread tokio.
+  - Senza copertine: pausa massima 18 ms.
+  - 0.5.10, copertine sui thread tokio: 355–359 ms.
+  - 0.5.11, copertine con `spawn_blocking`: 20–29 ms.
+- `cargo test --workspace`: 320 test superati (1 misura esclusa).
 
 ## Motore aggiornato e correzioni — 0.5.10, 2026-12-10
 

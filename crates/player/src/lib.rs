@@ -190,8 +190,11 @@ impl Player {
         set("demuxer-cache-dir", cache_dir)?;
         soft("demuxer-max-bytes", "16MiB");
         soft("demuxer-max-back-bytes", "8MiB");
-        // Dopo un salto riparte con 0,3 s di audio invece di 1 s.
-        soft("cache-pause-wait", "0.3");
+        // Rimasto senza dati, riparte solo con 1 s di audio pronto: con 0,3 s la rete lenta dava
+        // una serie di scatti ravvicinati invece di una pausa sola.
+        soft("cache-pause-wait", "1");
+        // Mezzo secondo di audio già consegnato al dispositivo: regge i picchi di CPU del PC.
+        soft("audio-buffer", "0.5");
         // Rete: pochi tentativi di riconnessione (poi l'errore arriva all'app, che riprova con un
         // nuovo URL) e ogni salto oltre la cache apre una nuova richiesta Range invece di
         // "scaricare" il resto della risposta.

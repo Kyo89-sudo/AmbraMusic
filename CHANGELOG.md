@@ -1,8 +1,16 @@
 # Changelog
 
-Le versioni seguono il formato `x.y.z`. La serie 0.x è in sviluppo; le patch 0.5.1–0.5.10 raccolgono interventi progressivi su interfaccia e manutenzione. Il registro non implica che ogni patch sia stata distribuita come release GitHub separata.
+Le versioni seguono il formato `x.y.z`. La serie 0.x è in sviluppo; le patch 0.5.1–0.5.11 raccolgono interventi progressivi su interfaccia e manutenzione. Il registro non implica che ogni patch sia stata distribuita come release GitHub separata.
 
 I controlli eseguiti sono descritti in [VERIFICA.md](VERIFICA.md). Le [note di lavoro dettagliate](docs/CHANGELOG-DETTAGLIATO.md) conservano lo storico originale.
+
+## [0.5.11] — 2026-12-16
+
+### Riproduzione
+
+- Audio a scatti corretto: copertine e foto del profilo si ridimensionano e si salvano fuori dai thread che portano l’audio a mpv. Con una pagina di 24 copertine il flusso si fermava fino a 355 ms; ora al massimo una trentina.
+- Più thread per il motore dell’app (4 invece di 2).
+- mpv tiene mezzo secondo di audio pronto per il dispositivo e, rimasto senza dati, riparte con 1 s invece di 0,3 s: niente più serie di scatti ravvicinati con la rete lenta.
 
 ## [0.5.10] — 2026-12-10
 

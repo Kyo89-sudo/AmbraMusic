@@ -165,7 +165,9 @@ pub fn start() {
 /// kill-switch is set, or the URL is not one of YouTube's stream hosts (an RSS-feed podcast's
 /// enclosure is not throttled, and may not honour ranges, #294).
 pub fn register(url: &str, headers: &HashMap<String, String>) -> Option<String> {
-    if !crate::orchestrator::is_youtube_stream(url)
+    // Nelle prove l'upstream è un server locale.
+    let local_test = cfg!(test) && url.starts_with("http://127.0.0.1:");
+    if !(crate::orchestrator::is_youtube_stream(url) || local_test)
         || std::env::var_os("LIMUSIC_NO_AUDIO_PROXY").is_some()
     {
         return None;
