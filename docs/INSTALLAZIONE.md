@@ -15,6 +15,23 @@ L’installazione è per utente e non richiede un account amministratore. Il per
 
 L’installer non è firmato con un certificato Authenticode. Gli hash pubblicati in `SHA256SUMS.txt` permettono di verificare che il file scaricato corrisponda all’artefatto della release.
 
+### Se Windows blocca l’installer
+
+Senza firma, Windows tratta l’installer come un programma sconosciuto scaricato da Internet. Cosa fare dipende dal messaggio:
+
+- **«Windows ha protetto il PC»** (SmartScreen): scegli *Ulteriori informazioni*, poi *Esegui comunque*.
+- **Il file non parte o risulta bloccato:** tasto destro sul file → *Proprietà* → spunta *Sblocca* in basso → *OK*. Se l’hai estratto da uno zip, fallo sullo zip prima di estrarlo.
+- **«Controllo intelligente delle app ha bloccato…»** (Smart App Control, Windows 11): non si può proseguire per il singolo file. Il controllo si spegne da *Sicurezza di Windows → Controllo app e browser*, ma una volta spento si riattiva solo reinstallando Windows. Valuta bene prima di farlo.
+- **Microsoft Defender lo segnala come minaccia:** con gli installer non firmati capita un falso positivo. Prima di consentirlo, controlla che l’hash corrisponda a quello pubblicato. Poi [apri una issue](https://github.com/Kyo89-sudo/AmbraMusic/issues) con il nome della minaccia indicato da Defender.
+
+Per controllare l’hash, in PowerShell:
+
+```powershell
+Get-FileHash .\AmbraMusic-Setup-0.6.0-x64.exe -Algorithm SHA256
+```
+
+Il risultato deve coincidere con la riga corrispondente di `SHA256SUMS.txt` nella pagina della versione.
+
 ## Aggiornamento
 
 Esegui il nuovo installer dopo aver chiuso l’app. La cartella viene aggiornata dopo aver preparato e verificato i nuovi file. I file aggiunti manualmente vengono conservati; i file del programma vengono sostituiti. Account, preferenze e cache restano nelle cartelle dati dell’app.

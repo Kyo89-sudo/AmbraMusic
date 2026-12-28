@@ -4,6 +4,11 @@ Le versioni seguono il formato `x.y.z`. La serie 0.x è in sviluppo; le patch 0.
 
 I controlli eseguiti sono descritti in [VERIFICA.md](VERIFICA.md). Le [note di lavoro dettagliate](docs/CHANGELOG-DETTAGLIATO.md) conservano lo storico originale.
 
+## [Non rilasciato]
+
+- README riscritto per la 0.6, con le schermate nuove; nella guida all’installazione, cosa fare se Windows blocca l’installer.
+- Impostazioni: tolta una barra di scorrimento orizzontale che compariva in fondo alle sezioni.
+
 ## [0.6.0] — 2026-12-28
 
 Nuova interfaccia per barra laterale, player, coda e Impostazioni, sul modello di Limusic 2.0, e colori rinfrescati.

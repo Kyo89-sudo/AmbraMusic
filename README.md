@@ -2,130 +2,116 @@
   <img src="assets/icon-256.png" width="112" alt="Logo AmbraMusic">
 </p>
 <h1 align="center">AmbraMusic</h1>
-<p align="center"><strong>Client desktop YouTube Music per Windows, in Rust e Slint.</strong></p>
+<p align="center"><strong>YouTube Music sul desktop Windows, in Rust e Slint.</strong></p>
 <p align="center">
-  <a href="https://github.com/Kyo89-sudo/AmbraMusic/releases/tag/v0.5.7"><img src="https://img.shields.io/badge/versione-0.5.7-f59e0b?style=flat-square" alt="Versione 0.5.7"></a>
+  <a href="https://github.com/Kyo89-sudo/AmbraMusic/releases/latest"><img src="https://img.shields.io/badge/versione-0.6.0-f59e0b?style=flat-square" alt="Versione 0.6.0"></a>
   <img src="https://img.shields.io/badge/piattaforma-Windows_x64-2563eb?style=flat-square" alt="Windows x64">
-  <img src="https://img.shields.io/badge/stato-beta_in_sviluppo-64748b?style=flat-square" alt="Beta in sviluppo">
+  <img src="https://img.shields.io/badge/stato-beta-64748b?style=flat-square" alt="Beta">
   <a href="LICENSE"><img src="https://img.shields.io/badge/licenza-GPL--3.0--or--later-16a34a?style=flat-square" alt="Licenza GPL-3.0-or-later"></a>
 </p>
 <p align="center">
-  <a href="https://github.com/Kyo89-sudo/AmbraMusic/releases/download/v0.5.7/AmbraMusic-Setup-0.5.7-x64.exe">Installer Windows x64</a> ·
-  <a href="https://github.com/Kyo89-sudo/AmbraMusic/releases/tag/v0.5.7">Release e sorgenti</a> ·
-  <a href="docs/BUILD.md">Compila e prova</a> ·
+  <a href="https://github.com/Kyo89-sudo/AmbraMusic/releases/latest">Scarica</a> ·
   <a href="#funzioni">Funzioni</a> ·
+  <a href="docs/USO.md">Guida</a> ·
   <a href="CHANGELOG.md">Changelog</a> ·
+  <a href="docs/BUILD.md">Compilare</a> ·
   <a href="https://github.com/Kyo89-sudo/AmbraMusic/issues">Segnala un problema</a>
 </p>
 
-AmbraMusic è un client desktop indipendente per **YouTube Music**, pensato per Windows e scritto in **Rust e Slint**. Ricerca, raccolta e coda convivono in un’interfaccia dedicata all’ascolto, con temi chiaro e scuro, accenti ambra e sfumature ispirate alle copertine.
+AmbraMusic è un client desktop indipendente per **YouTube Music**, fatto per Windows. È un programma nativo, senza browser incorporato per l'interfaccia: con lui cerchi, ascolti e organizzi la tua coda, con il tuo account o senza. L'audio passa direttamente da libmpv.
 
-Il progetto deriva da [Limusic](https://github.com/SimoHypers/limusic), di cui conserva parte del codice e l’impostazione di alcune funzioni, e prosegue con un’interfaccia Slint e un player basato direttamente su libmpv.
-
-## Anteprima
+Nasce da [Limusic](https://github.com/SimoHypers/limusic) di SimoHypers, da cui prende il motore che parla con YouTube e l'impostazione di molte funzioni. Interfaccia, player e coda sono scritti per AmbraMusic.
 
 <p align="center">
-  <img src="docs/images/ambramusic-0.6.0-dark.png" width="1100" alt="AmbraMusic 0.6.0 nel tema scuro: barra laterale con la libreria, coda e scheda del player">
+  <img src="docs/images/ambramusic-0.6.0-dark.png" width="1100" alt="AmbraMusic 0.6.0 nel tema scuro: barra laterale con la libreria, coda con il brano in ascolto e scheda del player">
 </p>
-<p align="center"><sub>Vista In riproduzione · Tema chiaro · AmbraMusic 0.5.5</sub></p>
+<p align="center"><sub>AmbraMusic 0.6.0 nel tema scuro, con dati dimostrativi</sub></p>
 
-Anteprima dell’interfaccia 0.6 con dati dimostrativi. C’è anche la [versione nel tema chiaro](docs/images/ambramusic-0.6.0-light.png).
+<details>
+<summary>Altre schermate: tema chiaro e Impostazioni</summary>
+
+![AmbraMusic 0.6.0 nel tema chiaro](docs/images/ambramusic-0.6.0-light.png)
+
+![Impostazioni di AmbraMusic 0.6.0, scheda Aspetto](docs/images/ambramusic-0.6.0-settings.png)
+</details>
+
+## Novità della 0.6
+
+- **Interfaccia nuova** per barra laterale, player, coda e Impostazioni, sul modello di Limusic 2.0, con colori più caldi intorno all'ambra dell'icona.
+- **La tua libreria** nella barra laterale: cerca una playlist per nome, mettile in ordine alfabetico e riconosci subito quella che sta suonando. La barra si riduce a icone quando serve spazio.
+- **Coda più chiara:** da dove suona, quanto dura e a che ora finisce, con le sezioni «Già ascoltati», «In riproduzione» e «A seguire».
+- **Accesso Google che resta attivo:** su Windows la sessione non si perde più dopo qualche ora.
+- **Audio senza scatti** anche aprendo pagine piene di copertine (dalla 0.5.11).
+
+Tutte le modifiche sono nel [changelog](CHANGELOG.md).
 
 ## Funzioni
 
-| Area | Cosa puoi fare | Approfondisci |
-| :--- | :--- | :--- |
-| **Ricerca e scoperta** | Cerca con suggerimenti e filtri; esplora Home, playlist, album e artisti. | [Ricerca e navigazione](docs/USO.md#ricerca-e-navigazione) |
-| **Player e coda** | Riproduci, metti in pausa, salta, regola volume e posizione; usa shuffle, ripeti e continuazione automatica. | [Riproduzione e coda](docs/USO.md#riproduzione-e-coda) |
-| **Raccolta e preferiti** | Accedi a playlist e brani piaciuti dell’account; gestisci i preferiti locali anche senza accesso. | [Raccolta e preferiti](docs/USO.md#raccolta-e-preferiti) |
-| **Copertine e temi** | Scegli tema chiaro o scuro e apri la vista In riproduzione con copertina grande e sfondo armonizzato. | [Aspetto e copertine](docs/USO.md#aspetto-e-copertine) |
-| **Accesso Google** | Collega l’account in una finestra dedicata, salva la sessione su Windows o usa il Cookie header avanzato. | [Account e sessione](docs/USO.md#account-e-sessione) |
-| **Commenti** | Leggi e ordina i commenti, espandi le risposte e usa le interazioni disponibili per l’account collegato. | [Commenti](docs/USO.md#commenti) |
-| **Area di notifica** | Continua l’ascolto dalla tray; richiama la finestra e usa i comandi del menu. Un secondo avvio richiama l’istanza esistente. | [Finestra e area di notifica](docs/USO.md#finestra-e-area-di-notifica) |
-| **Discord Rich Presence** | Mostra il brano in ascolto sul profilo Discord e attiva o disattiva l’integrazione dalle Impostazioni. | [Discord](docs/USO.md#discord) |
-| **Demo** | Esplora l’interfaccia con dati di esempio senza collegare un account. | [Compilazione e demo](docs/BUILD.md#compilazione-guidata) |
+| | |
+| :--- | :--- |
+| **Ricerca e scoperta** | Ricerca con suggerimenti e filtri; Home, album, artisti e playlist di YouTube Music. |
+| **Ascolto** | Casuale, ripeti, continua con brani simili; le playlist lunghe si caricano mentre ascolti; i brani non disponibili si saltano da soli. |
+| **Coda** | Durata e ora di fine, sezioni per ciò che hai ascoltato e ciò che viene dopo, rimozione di un brano o di tutti quelli a seguire. |
+| **Libreria** | Con l'account: playlist e brani che ti piacciono. Senza account: preferiti locali. |
+| **In riproduzione** | Copertina grande con sfondo preso dai suoi colori. |
+| **Commenti** | Commenti del brano accanto alla coda, con risposte e ordinamento. Si possono spegnere. |
+| **Aspetto** | Tema chiaro e scuro, barra laterale ridotta, playlist a sinistra o a destra. |
+| **Sistema** | Area di notifica, istanza unica, stato su Discord. |
 
-La tabella descrive le funzioni implementate; i controlli effettivamente eseguiti sono documentati in [VERIFICA.md](VERIFICA.md).
+La [guida](docs/USO.md) spiega ogni funzione nel dettaglio.
 
-## Inizia da qui
+## Installazione
 
-Questa distribuzione contiene **i sorgenti completi**. Non è un installer Windows e non include un eseguibile release verificato in questa sessione.
+1. Dalla [pagina delle versioni](https://github.com/Kyo89-sudo/AmbraMusic/releases/latest) scarica `AmbraMusic-Setup-…-x64.exe`, oppure lo zip portabile se non vuoi installare nulla.
+2. Se AmbraMusic è aperto, chiudilo con **Esci** dall'icona nell'area di notifica.
+3. Avvia l'installer. Funziona sul tuo utente, senza permessi di amministratore, e aggiorna una versione precedente mantenendo impostazioni e accesso.
 
-1. Scarica **[AmbraMusic-Setup-0.5.7-x64.exe](https://github.com/Kyo89-sudo/AmbraMusic/releases/download/v0.5.7/AmbraMusic-Setup-0.5.7-x64.exe)**.
-2. Chiudi eventuali istanze già aperte scegliendo **Esci** dall’icona nell’area di notifica.
-3. Avvia l’installer e scegli **Installa**. Il collegamento desktop è opzionale; l’app viene aggiunta al menu Start.
+Serve Windows 10 o 11 a 64 bit. Per l'accesso Google serve anche WebView2 Runtime, già presente in Windows 11.
 
-L’installer opera sul tuo account e non richiede privilegi amministrativi. Per l’accesso Google serve WebView2 Runtime. Il pacchetto non è firmato con un certificato Authenticode.
+> [!NOTE]
+> L'installer non è firmato con un certificato, quindi la prima volta Windows può bloccarlo.
+> - Con **«Windows ha protetto il PC»** scegli *Ulteriori informazioni → Esegui comunque*.
+> - Se il file risulta bloccato, apri *Proprietà* e spunta **Sblocca**.
+>
+> Altri casi nella [guida all'installazione](docs/INSTALLAZIONE.md).
 
-Per compilare da sorgente usa `COMPILA-WINDOWS.cmd`; per generare anche l’installer usa `CREA-INSTALLER.cmd`.
-
-<p align="center"><img src="docs/images/ambramusic-setup-0.5.7.png" width="500" alt="Installer personalizzato AmbraMusic 0.5.7"></p>
-
-[Guida all’installazione](docs/INSTALLAZIONE.md) · [Compilazione](docs/BUILD.md) · [Funzioni](docs/USO.md)
-
-## Novità della 0.5.7
-
-Prima distribuzione con installer Windows dedicato: interfaccia e motore di installazione scritti per AmbraMusic, aggiornamento per utente e disinstallazione selettiva. Il pacchetto include eseguibile, motore audio e licenze.
-
-La patch compatta Aiuto e info, rende scorrevoli i menu nelle finestre basse e corregge lo spazio dei dati del brano in In riproduzione. I suggerimenti di ricerca non coprono più i comandi del player.
-
-<details>
-<summary>Aiuto e info nella 0.5.7</summary>
-
-![Aiuto e info 0.5.7](docs/images/ambramusic-0.5.7-help.png)
-
-Ritaglio della finestra Windows reale al 125%, limitato alla sezione delle impostazioni.
-</details>
-
-[Installazione](docs/INSTALLAZIONE.md) · [Changelog](CHANGELOG.md) · [Note di release](docs/RELEASE-0.5.7.md) · [Confronto con la 0.5.6](https://github.com/Kyo89-sudo/AmbraMusic/compare/v0.5.6...v0.5.7)
-
-## Verifiche e stato del progetto
-
-| Controllo | Esito e ambito | Cosa dimostra |
-| :--- | :--- | :--- |
-| Controllo di compilazione Rust e Slint | Superato | Codice e UI compilabili con `cargo check`; nessun avviso di codice inutilizzato. |
-| Logica Discord, invariata | 25 test superati nella 0.5.5 | Test sul modulo originale con dipendenze reali in un progetto di test isolato. |
-| Geometria DPI e taskbar | 3 test superati nella 0.5.6 | Scale comuni, incluso 125%, e monitor con coordinate negative. |
-| Layout UI 0.5.7 | 5 configurazioni e interazioni verificate | Barra inferiore entro la finestra; prova software headless, senza audio o account. |
-| Interfaccia mostrata sopra | Screenshot fornito dall’utente | Aspetto della vista In riproduzione; non sostituisce una verifica di ogni schermata. |
-| Build release Windows x64 | Superata | Eseguibile collegato con libmpv; avvio nativo e navigazione nelle impostazioni verificati. |
-| Installer personalizzato | 5 prove sul pacchetto reale superate | Installazione, aggiornamento, disinstallazione selettiva, rifiuto cartelle estranee e collegamenti; prove isolate. |
-
-AmbraMusic è una **beta in sviluppo**. La priorità è consolidare l’ascolto e correggere problemi riproducibili, mantenendo il lavoro per versioni successive. Il [rapporto di verifica](VERIFICA.md) distingue i controlli attuali da quelli storici.
-
-### Limiti noti
-
-- La riproduzione dipende dalle risposte di YouTube Music; alcuni brani o sessioni possono richiedere ulteriori correzioni del client.
-- Non è disponibile la scelta del canale per account con più canali YouTube.
-- Testi sincronizzati, video, modifica delle playlist, tasti multimediali di sistema e aggiornamenti automatici non sono inclusi.
-- Linux è un ambiente di sviluppo secondario; l’accesso Google integrato è specifico di Windows.
-- Le immagini in `anteprime/` sono storiche; lo screenshot attuale è in `docs/images/`.
+Per compilare dai sorgenti c'è la guida [BUILD.md](docs/BUILD.md). Per provare l'interfaccia senza account c'è la modalità demo (`AmbraMusic --demo`).
 
 ## Account e riservatezza
 
-L’accesso si apre dalla pagina **Impostazioni → Account**. Google viene mostrato in una finestra WebView2 separata; AmbraMusic acquisisce i cookie di sessione necessari per collegarsi a YouTube Music. Su Windows la sessione salvata viene cifrata con DPAPI e associata all’utente locale.
+L'accesso si fa da **Impostazioni → Account**, nella pagina ufficiale di Google aperta in una finestra a parte. Password e codici li inserisci solo lì. AmbraMusic riceve unicamente la sessione di YouTube Music, che su Windows viene salvata cifrata e legata al tuo utente.
 
-Cookie, file di sessione e dati di accesso sono credenziali: non inserirli nelle issue, nei log condivisi o nei commit. I dettagli sono nella [guida account e sessione](docs/USO.md#account-e-sessione).
+Cookie e file di sessione equivalgono a una password: non metterli in segnalazioni, log o commit. Altri dettagli nella [guida](docs/USO.md#account-e-sessione).
 
-## Segnalazioni e contributi
+## Stato del progetto
 
-Per una segnalazione utile, [apri una issue](https://github.com/Kyo89-sudo/AmbraMusic/issues) con versione di AmbraMusic, versione di Windows, scala DPI, passaggi per riprodurre il problema e risultato atteso. Per difetti grafici aggiungi, se possibile, uno screenshot senza dati personali.
+AmbraMusic è in **beta**. Funziona ogni giorno, ma dipende da come risponde YouTube Music, che cambia spesso: per questo il motore viene riallineato a Limusic a ogni sua versione. Ogni rilascio passa i test automatici e la compilazione Windows su GitHub. Cosa è stato provato, e cosa no, è scritto in [VERIFICA.md](VERIFICA.md).
 
-Per proporre un intervento, descrivi prima il problema e mantieni le modifiche circoscritte. I contributi devono rispettare la licenza del progetto e i crediti del codice derivato.
+Non ci sono ancora:
+- testi dei brani;
+- video;
+- modifica delle playlist;
+- tasti multimediali di sistema;
+- aggiornamenti automatici;
+- scelta del canale per gli account con più canali YouTube.
 
-## Tecnologie, crediti e licenza
+## Segnalazioni
 
-| Componente | Ruolo | Riferimento |
-| :--- | :--- | :--- |
-| **Rust** | Logica applicativa e coordinamento dei servizi | [rust-lang.org](https://www.rust-lang.org/) |
-| **Slint** | Interfaccia desktop | [slint.dev](https://slint.dev/) |
-| **libmpv** | Riproduzione audio tramite API C | [mpv.io](https://mpv.io/) |
-| **WebView2** | Finestra di accesso Google su Windows | [Microsoft WebView2](https://developer.microsoft.com/microsoft-edge/webview2/) |
-| **Lucide** | Icone dell’interfaccia | [Lucide](https://lucide.dev/) · [licenza inclusa](assets/fonts/LUCIDE-LICENSE.txt) |
-| **Limusic** | Progetto di origine e parti di codice derivate | [SimoHypers/limusic](https://github.com/SimoHypers/limusic) |
+[Apri una issue](https://github.com/Kyo89-sudo/AmbraMusic/issues) indicando:
+- la versione di AmbraMusic e di Windows;
+- cosa hai fatto e cosa ti aspettavi;
+- se è un problema grafico, uno screenshot senza dati personali.
 
-AmbraMusic è sviluppato da **Kyo89-sudo**, a partire dal lavoro di **SimoHypers e contributori** su Limusic. Provenienza, commit di riferimento e dipendenze sono descritti in [THIRD-PARTY.md](THIRD-PARTY.md).
+## Crediti e licenza
 
-Il codice è distribuito sotto **GPL-3.0-or-later**: consulta il [testo della licenza](LICENSE). Dipendenze, icone e altri componenti mantengono le rispettive licenze; le copertine musicali mostrate nello screenshot appartengono ai rispettivi titolari.
+| Componente | Ruolo |
+| :--- | :--- |
+| [Limusic](https://github.com/SimoHypers/limusic) | Progetto di origine e motore YouTube (`vendor/innertube`) |
+| [Rust](https://www.rust-lang.org/) e [Slint](https://slint.dev/) | Logica e interfaccia |
+| [libmpv](https://mpv.io/) | Riproduzione audio |
+| [WebView2](https://developer.microsoft.com/microsoft-edge/webview2/) | Finestra di accesso Google |
+| [Lucide](https://lucide.dev/) | Icone ([licenza](assets/fonts/LUCIDE-LICENSE.txt)) |
 
-AmbraMusic è un progetto indipendente e non è affiliato a Google, YouTube o Discord.
+AmbraMusic è sviluppato da **Kyo89-sudo** a partire dal lavoro di **SimoHypers e contributori**. Provenienza del codice e versioni di riferimento sono in [THIRD-PARTY.md](THIRD-PARTY.md).
+
+Il codice è distribuito con licenza **GPL-3.0-or-later** ([testo](LICENSE)). Le copertine musicali appartengono ai rispettivi titolari. AmbraMusic è un progetto indipendente, senza affiliazione con Google, YouTube o Discord.
