@@ -42,6 +42,8 @@ pub struct Settings {
     pub autoplay: bool,
     /// Scheda "Commenti" nel pannello di destra.
     pub comments: bool,
+    /// Barra laterale ridotta a icone.
+    pub sidebar_folded: bool,
     /// Nome dell'account collegato, mostrato subito all'avvio mentre l'accesso salvato si
     /// verifica in rete. Solo il nome visualizzato: i cookie restano in `session.dat`.
     pub account_name: Option<String>,
@@ -58,6 +60,7 @@ impl Default for Settings {
             open_player: false,
             autoplay: true,
             comments: true,
+            sidebar_folded: false,
             account_name: None,
             favorites: vec![],
         }
@@ -120,6 +123,8 @@ pub enum Origin {
 }
 
 pub enum Command {
+    /// Toglie dalla coda i brani dopo quello in ascolto.
+    ClearUpcoming,
     Go(i32),
     Search(String),
     /// Filtro della pagina Cerca: "all", "songs", "videos", "albums", "artists", "playlists".
@@ -214,6 +219,8 @@ pub enum Update {
     Queue(Vec<Entry>, i32),
     /// Intestazione della coda ("<titolo> Radio", nome della playlist…).
     QueueSource(String),
+    /// Riepilogo della coda sotto la sua fonte: brani, durata, ora di fine.
+    QueueLeft(String),
     /// Playlist dell'account; `false` = non ancora caricate.
     Library(Vec<Entry>, bool),
     Suggestions(Vec<String>, Vec<Entry>),
@@ -514,6 +521,13 @@ impl Engine {
             })
             .collect();
         self.send(Update::Queue(list, self.current.map_or(-1, |i| i as i32)));
+        self.send(Update::QueueLeft(queue::summary(
+            &self.queue,
+            self.current,
+            self.position,
+            self.loaded,
+            crate::desktop::local_time(),
+        )));
         if fetch && !missing.is_empty() && !self.demo {
             let data = self.data.clone();
             let tx = self.cmd.clone();
@@ -550,6 +564,28 @@ impl Engine {
             items: rows.iter().take(4).cloned().collect(),
         }];
         self.queue = rows.iter().take(3).filter_map(|r| r.song.clone()).collect();
+        // Anteprima con account (solo per le schermate): libreria e coda che suona da una playlist.
+        if std::env::args().any(|a| a == "--account-preview") {
+            self.current = Some(1);
+            self.send(Update::QueueSource("Pomeriggio acustico".into()));
+            let list = [
+                "Pomeriggio acustico",
+                "Mix notturno",
+                "Brani che ti piacciono",
+                "Focus 2026",
+            ]
+            .iter()
+            .enumerate()
+            .map(|(i, t)| Entry {
+                id: format!("demo-pl-{i}"),
+                kind: "playlist".into(),
+                title: (*t).into(),
+                subtitle: format!("{} brani", 12 + i * 9),
+                ..Default::default()
+            })
+            .collect();
+            self.send(Update::Library(list, true));
+        }
         self.queue_update();
         let page = Page {
             view: pages::VIEW_HOME,
@@ -1289,6 +1325,26 @@ impl Engine {
         }
         self.queue_update();
     }
+    /// Toglie i brani dopo quello in ascolto (e il resto della playlist da caricare).
+    fn clear_upcoming(&mut self) {
+        let Some(cur) = self.current else {
+            return;
+        };
+        let kept: HashSet<String> = self.queue[..=cur.min(self.queue.len().saturating_sub(1))]
+            .iter()
+            .map(|s| s.video_id.clone())
+            .collect();
+        self.queue.truncate(cur + 1);
+        if let Some(orig) = self.unshuffled.as_mut() {
+            orig.retain(|s| kept.contains(&s.video_id));
+        }
+        self.queue_more = None;
+        if let Some(t) = self.more_task.take() {
+            t.abort();
+        }
+        self.queue_update();
+        self.status("Tolti i brani a seguire.", false);
+    }
     fn enqueue(&mut self, song: SongItem) {
         // Anche nell'ordine originale: spegnendo la casuale il brano aggiunto non deve sparire.
         if let Some(orig) = self.unshuffled.as_mut() {
@@ -1520,6 +1576,13 @@ impl Engine {
             }
             PlayerEvent::Playing(on) => {
                 self.send(Update::Playing(on));
+                self.send(Update::QueueLeft(queue::summary(
+                    &self.queue,
+                    self.current,
+                    self.position,
+                    on,
+                    crate::desktop::local_time(),
+                )));
                 if let Some(d) = &self.discord {
                     d.set_playing(on);
                 }
@@ -1634,7 +1697,11 @@ impl Engine {
             "close_to_tray" => self.settings.close_to_tray = on,
             "playlists_right" => self.settings.playlists_right = on,
             "open_player" => self.settings.open_player = on,
-            "autoplay" => self.settings.autoplay = on,
+            "autoplay" => {
+                self.settings.autoplay = on;
+                self.send_queue(false);
+            }
+            "sidebar_folded" => self.settings.sidebar_folded = on,
             "comments" => {
                 self.settings.comments = on;
                 if !on {
@@ -2053,6 +2120,7 @@ impl Engine {
                         Command::RadioReady(context, gen, then_play, r) => self.radio_ready(context, gen, then_play, r),
                         Command::PlayQueue(i) => self.play(i),
                         Command::Remove(i) => self.remove(i),
+                        Command::ClearUpcoming => self.clear_upcoming(),
                         Command::Skip(delta) => self.skip(delta),
                         Command::Toggle => self.toggle(),
                         Command::Seek(s) => self.seek(s),

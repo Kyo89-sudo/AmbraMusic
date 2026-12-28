@@ -25,11 +25,11 @@ Il progetto deriva da [Limusic](https://github.com/SimoHypers/limusic), di cui c
 ## Anteprima
 
 <p align="center">
-  <img src="docs/images/ambramusic-0.5.5-light.png" width="1100" alt="AmbraMusic 0.5.5 nel tema chiaro: copertina del brano, coda laterale e controlli di riproduzione">
+  <img src="docs/images/ambramusic-0.6.0-dark.png" width="1100" alt="AmbraMusic 0.6.0 nel tema scuro: barra laterale con la libreria, coda e scheda del player">
 </p>
 <p align="center"><sub>Vista In riproduzione · Tema chiaro · AmbraMusic 0.5.5</sub></p>
 
-Screenshot fornito dall’utente, con nome personale sostituito da “AmbraMusic” e sola cornice editoriale. Copertina, contenuti e controlli dell’interfaccia sono quelli dello screenshot originale.
+Anteprima dell’interfaccia 0.6 con dati dimostrativi. C’è anche la [versione nel tema chiaro](docs/images/ambramusic-0.6.0-light.png).
 
 ## Funzioni
 

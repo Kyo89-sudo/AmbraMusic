@@ -10,25 +10,30 @@ export struct CommentItem { id: string, author: string, initial: string, avatar:
 /// Uno scaffale. `index` è la posizione nel backend (per aprire gli elementi).
 export struct ShelfData { index: int, title: string, songs: bool, items: [MusicRow] }
 
-// Colori. L'ambra (sfumatura e bordo) è quella dell'icona, in entrambi i temi.
+// Colori, rinfrescati per la 0.6: neutri caldi che stanno bene accanto all'ambra dell'icona.
 export global Theme {
     in-out property <bool> dark: true;
-    out property <color> bg: dark ? #101012 : #f7f7f8;
-    out property <color> bar: dark ? #151517 : #ffffff;
-    out property <color> side: dark ? #131315 : #f0f0f2;
-    out property <color> card: dark ? #1c1c20 : #ffffff;
-    out property <color> card-hover: dark ? #26252a : #f0f0f3;
-    out property <color> hover: dark ? #222226 : #e8e8ec;
-    out property <color> pressed: dark ? #2e2d33 : #dedee4;
-    out property <color> line: dark ? #2a292e : #dedee3;
-    out property <color> field: dark ? #1d1d21 : #ffffff;
-    out property <color> text: dark ? #f5f5f7 : #19191d;
-    out property <color> muted: dark ? #acacb6 : #60606b;
-    out property <color> faint: dark ? #8b8b98 : #747480;
-    out property <color> selected: dark ? #30271f : #ffead6;
-    out property <color> accent: dark ? #ffad5c : #c9520a;
-    out property <color> player: dark ? #161618 : #ffffff;
-    out property <color> dialog: dark ? #1f1e22 : #ffffff;
+    out property <color> bg: dark ? #0f0e0d : #faf8f5;
+    out property <color> bar: dark ? #141210 : #f4f0eb;
+    out property <color> side: dark ? #131110 : #f3efe9;
+    out property <color> card: dark ? #1c1916 : #ffffff;
+    out property <color> card-hover: dark ? #24201c : #f6f1eb;
+    out property <color> hover: dark ? #23201c : #ede7df;
+    out property <color> pressed: dark ? #2e2924 : #e3dbd1;
+    out property <color> line: dark ? #2b2621 : #e5ddd3;
+    out property <color> field: dark ? #1b1815 : #ffffff;
+    out property <color> text: dark ? #f7f3ee : #1e1a16;
+    out property <color> muted: dark ? #b5ada3 : #655d55;
+    out property <color> faint: dark ? #8f867c : #7b736a;
+    out property <color> selected: dark ? #2d2219 : #ffeedd;
+    out property <color> accent: dark ? #ffad5c : #c4540b;
+    out property <color> player: dark ? #1b1815 : #ffffff;
+    out property <color> dialog: dark ? #1f1b18 : #ffffff;
+    /// Bordo della scheda del player: l'ambra al 30 % sul suo fondo.
+    out property <color> player-rim: dark ? #4b3422 : #efc9a6;
+    /// Pozzetto dei pulsanti delle viste.
+    out property <color> well: dark ? #23201c : #f3ede6;
+    out property <color> shadow: dark ? #00000099 : #3a24101f;
     out property <color> rim: #c3350a;
     out property <color> on-amber: #2a1205;
     out property <brush> amber: @linear-gradient(135deg, #ffd93c 0%, #ffa013 38%, #ff680a 74%, #e2400b 100%);
@@ -76,6 +81,21 @@ export global G {
     out property <string> pin: "\u{e259}";
     out property <string> reply: "\u{e0a2}";
     out property <string> sort: "\u{e046}";
+    out property <string> infinity: "\u{e1e7}";
+    out property <string> fold: "\u{e21c}";
+    out property <string> unfold: "\u{e21d}";
+    out property <string> radio: "\u{e142}";
+    out property <string> clock: "\u{e087}";
+    out property <string> more: "\u{e0b6}";
+    out property <string> az: "\u{e415}";
+    out property <string> clear-list: "\u{e240}";
+    out property <string> playing: "\u{e55a}";
+    out property <string> palette: "\u{e1dd}";
+    out property <string> info: "\u{e0f9}";
+    out property <string> storage: "\u{e0ed}";
+    out property <string> sliders: "\u{e29a}";
+    out property <string> monitor: "\u{e11d}";
+    out property <string> person: "\u{e468}";
 }
 
 // Forme piene (cuore pieno, play/pausa grandi), dove un glifo a contorno non basta.
@@ -229,6 +249,7 @@ component AmberSlider inherits Rectangle {
     callback released(float);
     out property <bool> dragging: false;
     out property <float> drag: 0;
+    out property <bool> hovered: ta.has-hover;
     property <float> shown: dragging ? drag : value;
     property <float> ratio: root.maximum > root.minimum ? clamp((root.shown - root.minimum) / (root.maximum - root.minimum), 0, 1) : 0;
     in property <length> track-height: 3px;
@@ -318,30 +339,52 @@ component Nav inherits Rectangle {
     in property <string> label;
     in property <string> glyph;
     in property <bool> active;
+    /// Barra laterale ridotta: solo l'icona, centrata.
+    in property <bool> compact: false;
     callback clicked;
-    height: 38px; border-radius: 8px;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+    height: 40px; border-radius: 10px;
     background: active ? Theme.selected : t.has-hover ? Theme.hover : transparent;
-    if root.active: Rectangle { x: 0; y: 10px; width: 3px; height: parent.height - 20px; border-radius: 2px; background: Theme.amber; }
-    HorizontalLayout { padding-left: 14px; padding-right: 12px; spacing: 13px;
-        Icon { text: root.glyph; size: 18px; color: root.active ? Theme.accent : Theme.muted; y: (parent.height - self.height) / 2; }
-        Text { text: root.label; color: root.active ? Theme.accent : Theme.text; font-size: 14px; font-weight: root.active ? 600 : 400; vertical-alignment: center; }
+    animate background { duration: 150ms; }
+    if root.active: Rectangle { x: 0; y: 11px; width: 3px; height: parent.height - 22px; border-radius: 2px; background: Theme.amber; }
+    if !root.compact: HorizontalLayout { padding-left: 14px; padding-right: 12px; spacing: 13px;
+        Icon { text: root.glyph; size: 18px; color: root.active ? Theme.accent : t.has-hover ? Theme.text : Theme.muted; y: (parent.height - self.height) / 2; }
+        Text { text: root.label; color: root.active ? Theme.accent : Theme.text; font-size: 14px; font-weight: root.active ? 600 : 500; vertical-alignment: center; overflow: elide; }
     }
+    if root.compact: Icon { text: root.glyph; size: 19px; color: root.active ? Theme.accent : t.has-hover ? Theme.text : Theme.muted;
+        x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; }
     t := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
 }
 
-// Playlist nella barra laterale (copertina + titolo + numero di brani), come in Limusic.
+// Playlist nella barra laterale: copertina, nome e numero di brani. Quella da cui suona la coda
+// ha il nome in ambra e l'icona dell'audio; ridotta, resta la copertina con un anello.
 component LibraryRow inherits Rectangle {
     in property <MusicRow> item;
+    in property <bool> playing: false;
+    in property <bool> compact: false;
     callback open;
-    height: 52px; border-radius: 8px;
+    accessible-role: button;
+    accessible-label: root.item.title;
+    accessible-action-default => { root.open(); }
+    height: root.compact ? 48px : 52px; border-radius: 10px;
     background: t.has-hover ? Theme.hover : transparent;
-    HorizontalLayout { padding: 6px; spacing: 10px;
-        CoverArt { width: 40px; height: 40px; border-radius: 6px; y: (parent.height - self.height) / 2;
+    animate background { duration: 150ms; }
+    if !root.compact: HorizontalLayout { padding: 6px; padding-right: 10px; spacing: 10px;
+        CoverArt { width: 40px; height: 40px; border-radius: 7px; y: (parent.height - self.height) / 2;
             source: root.item.thumb; has-cover: root.item.has-cover; tint: root.item.tint; kind: root.item.kind; }
-        VerticalLayout { alignment: center; spacing: 2px;
-            Text { text: root.item.title; color: Theme.text; font-size: 13px; font-weight: 600; overflow: elide; }
+        VerticalLayout { alignment: center; spacing: 2px; horizontal-stretch: 1;
+            Text { text: root.item.title; color: root.playing ? Theme.accent : Theme.text; font-size: 13px; font-weight: 600; overflow: elide; }
             Text { text: root.item.subtitle; color: Theme.muted; font-size: 11px; overflow: elide; }
         }
+        if root.playing: Icon { text: G.playing; size: 15px; color: Theme.accent; y: (parent.height - self.height) / 2; }
+    }
+    if root.compact: Rectangle {
+        width: 40px; height: 40px; x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
+        border-radius: 9px; border-width: root.playing ? 2px : 0px; border-color: Theme.accent;
+        CoverArt { x: root.playing ? 3px : 0px; y: self.x; width: parent.width - 2 * self.x; height: self.width; border-radius: root.playing ? 6px : 8px;
+            source: root.item.thumb; has-cover: root.item.has-cover; tint: root.item.tint; kind: root.item.kind; }
     }
     t := TouchArea { mouse-cursor: pointer; clicked => { root.open(); } }
 }
@@ -432,6 +475,66 @@ component ShelfView inherits VerticalLayout {
     if !root.shelf.songs: CardGrid { items: root.shelf.items; expanded: root.expanded; open(i) => { root.open(i); } }
 }
 
+// Un modo che resta acceso (casuale, ripeti, continua): spento in grigio, acceso in ambra con un
+// punto sotto l'icona, come i pulsanti di modo del player di Limusic 2.0.
+component ModeButton inherits Rectangle {
+    in property <string> glyph;
+    in property <bool> on;
+    in property <string> label;
+    in property <length> icon-size: 17px;
+    callback clicked;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-checked: root.on;
+    accessible-action-default => { root.clicked(); }
+    width: 34px; height: 34px; border-radius: 17px;
+    background: t.pressed ? Theme.pressed : t.has-hover ? Theme.hover : transparent;
+    animate background { duration: 150ms; }
+    Icon { text: root.glyph; size: root.icon-size; color: root.on ? Theme.accent : t.has-hover ? Theme.text : Theme.muted;
+        x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2 - (root.on ? 2px : 0px);
+        animate y { duration: 150ms; } }
+    Rectangle { width: 4px; height: 4px; border-radius: 2px; background: Theme.accent; x: (parent.width - self.width) / 2; y: parent.height - 7px;
+        opacity: root.on ? 1 : 0; animate opacity { duration: 150ms; } }
+    t := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+// Un pulsante del pozzetto delle viste (coda, commenti, copertina grande): aperta, si riempie d'ambra.
+component ViewChip inherits Rectangle {
+    in property <string> glyph;
+    in property <bool> on;
+    in property <string> label;
+    callback clicked;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-checked: root.on;
+    accessible-action-default => { root.clicked(); }
+    width: 30px; height: 30px; border-radius: 9px;
+    background: root.on ? Theme.selected : t.pressed ? Theme.pressed : t.has-hover ? Theme.hover : transparent;
+    animate background { duration: 150ms; }
+    Icon { text: root.glyph; size: 16px; color: root.on ? Theme.accent : t.has-hover ? Theme.text : Theme.muted;
+        x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; }
+    t := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+// Titolo di sezione: maiuscolo, piccolo, sopra una scheda o un gruppo di righe.
+component SectionLabel inherits Text {
+    color: Theme.faint; font-size: 11px; font-weight: 700; letter-spacing: 1.2px; vertical-alignment: center; overflow: elide;
+}
+
+// Scheda di una sezione delle Impostazioni: il titolo sopra, le righe dentro, separate da `Divider`.
+component SettingsSection inherits VerticalLayout {
+    in property <string> title;
+    spacing: 8px;
+    SectionLabel { text: root.title; height: 18px; }
+    Rectangle { border-radius: 14px; background: Theme.card; border-width: 1px; border-color: Theme.line;
+        VerticalLayout { padding-left: 16px; padding-right: 16px; padding-top: 4px; padding-bottom: 4px; spacing: 0px;
+            @children
+        }
+    }
+}
+
+component Divider inherits Rectangle { height: 1px; background: Theme.line; }
+
 component SettingRow inherits HorizontalLayout {
     in property <string> label;
     in property <string> hint;
@@ -440,35 +543,50 @@ component SettingRow inherits HorizontalLayout {
     in property <length> avail: 400px;
     in property <length> control: 42px;
     property <length> text-w: max(90px, root.avail - root.control - 16px);
-    spacing: 16px; min-height: 60px; padding-top: 6px; padding-bottom: 6px;
+    spacing: 16px; min-height: 62px; padding-top: 10px; padding-bottom: 10px;
     VerticalLayout { alignment: center; spacing: 3px; horizontal-stretch: 1;
-        Text { text: root.label; color: Theme.text; font-size: 14px; font-weight: 600; wrap: word-wrap; width: root.text-w; }
+        Text { text: root.label; color: Theme.text; font-size: 14px; font-weight: 500; wrap: word-wrap; width: root.text-w; }
         if root.hint != "": Text { text: root.hint; color: Theme.muted; font-size: 12px; wrap: word-wrap; width: root.text-w; }
     }
     @children
 }
 
-component QueueRow inherits Rectangle {
+// Riga della coda. Quella in ascolto sta su una scheda con l'icona dell'audio sulla copertina; i
+// brani già ascoltati sono attenuati. `heading` apre una sezione ("In riproduzione", "A seguire").
+component QueueRow inherits VerticalLayout {
     in property <MusicRow> item;
     in property <bool> current;
+    in property <bool> played;
+    in property <string> heading;
     in property <length> cover-size: 40px;
     callback play;
     callback remove;
-    height: root.cover-size + 16px; border-radius: 8px;
-    background: root.current ? Theme.selected : qt.has-hover ? Theme.hover : transparent;
-    HorizontalLayout { padding: 6px; padding-left: 8px; spacing: 10px;
-        CoverArt { width: root.cover-size; height: root.cover-size; border-radius: 6px; y: (parent.height - self.height) / 2;
-            source: root.item.thumb; has-cover: root.item.has-cover; tint: root.item.tint; kind: root.item.kind; }
-        VerticalLayout { alignment: center; spacing: 3px; horizontal-stretch: 1;
-            Text { text: root.item.title; color: root.current ? Theme.accent : Theme.text; font-size: 13px; font-weight: 500; overflow: elide; }
-            Text { text: root.item.subtitle; color: Theme.muted; font-size: 11px; overflow: elide; }
+    spacing: 0px;
+    if root.heading != "": SectionLabel { text: root.heading; height: 30px; vertical-alignment: bottom; }
+    if root.heading != "": Rectangle { height: 6px; }
+    Rectangle { height: root.cover-size + 16px; border-radius: 10px;
+        background: root.current ? Theme.card : qt.has-hover ? Theme.hover : transparent;
+        border-width: root.current ? 1px : 0px; border-color: Theme.line;
+        animate background { duration: 150ms; }
+        opacity: root.played && !qt.has-hover ? 0.55 : 1;
+        HorizontalLayout { padding: 8px; padding-right: 4px; spacing: 10px;
+            Rectangle { width: root.cover-size; height: root.cover-size; y: (parent.height - self.height) / 2; border-radius: 7px; clip: true;
+                CoverArt { width: 100%; height: 100%; source: root.item.thumb; has-cover: root.item.has-cover; tint: root.item.tint; kind: root.item.kind; }
+                if root.current: Rectangle { background: #00000070;
+                    Icon { text: G.playing; size: 18px; color: #ffb56b; x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; } }
+            }
+            VerticalLayout { alignment: center; spacing: 3px; horizontal-stretch: 1;
+                Text { text: root.item.title; color: root.current ? Theme.accent : Theme.text; font-size: 13px; font-weight: root.current ? 600 : 500; overflow: elide; }
+                Text { text: root.item.subtitle; color: Theme.muted; font-size: 11px; overflow: elide; }
+            }
+            if root.item.duration != "": Text { text: root.item.duration; color: Theme.faint; font-size: 11px; vertical-alignment: center; }
+            Action { glyph: G.close; icon-size: 13px; width: 26px; height: 26px; label: "Togli dalla coda"; y: (parent.height - self.height) / 2;
+                opacity: qt.has-hover ? 1 : 0.35; clicked => { root.remove(); } }
         }
-        Action { glyph: G.close; icon-size: 13px; width: 26px; height: 26px; y: (parent.height - self.height) / 2; clicked => { root.remove(); } }
+        qt := TouchArea { width: parent.width - 34px; mouse-cursor: pointer; clicked => { root.play(); } }
     }
-    qt := TouchArea { width: parent.width - 36px; mouse-cursor: pointer; clicked => { root.play(); } }
 }
 
-// Scheda di testo del pannello di destra, con la sottolineatura ambra quando è attiva.
 component PanelTab inherits Rectangle {
     in property <string> text;
     in property <string> badge;
@@ -632,7 +750,7 @@ export component AppWindow inherits Window {
     background: Theme.bg; default-font-family: "Segoe UI"; default-font-size: 14px;
     icon: @image-url("../assets/icon.png");
     in property <image> app-icon: @image-url("../assets/icon-96.png");
-    in property <string> version: "0.5.11";
+    in property <string> version: "0.6.0";
     // Contenuto della pagina
     in property <[MusicRow]> rows;
     in property <[ShelfData]> shelves;
@@ -662,7 +780,17 @@ export component AppWindow inherits Window {
     in property <[MusicRow]> suggest-items;
     // Barra laterale e coda
     in property <[MusicRow]> library;
+    /// Posizione nella libreria intera di ogni riga mostrata (filtrata o in ordine alfabetico).
+    in property <[int]> library-index;
     in property <bool> library-loaded: false;
+    in-out property <string> library-filter;
+    in-out property <bool> library-az: false;
+    in-out property <bool> library-find: false;
+    callback library-view(string, bool);
+    in-out property <bool> sidebar-folded: false;
+    /// "12 brani · 41 min · fino alle 18:05", calcolato in Rust.
+    in property <string> queue-left;
+    callback clear-upcoming;
     in property <[MusicRow]> queue;
     in property <int> queue-index: -1;
     in property <string> queue-source;
@@ -797,6 +925,10 @@ export component AppWindow inherits Window {
         root.page = p;
         root.navigate(p);
     }
+    function set-folded(on: bool) {
+        root.sidebar-folded = on;
+        root.setting("sidebar_folded", on);
+    }
     function open-settings(tab: int) {
         root.settings-tab = tab;
         root.go(5);
@@ -833,59 +965,90 @@ export component AppWindow inherits Window {
         root.right-tab = 2;
     }
 
-    property <length> side-w: 230px;
-    property <length> player-h: 88px;
+    /// Barra laterale ridotta a icone: scelta nelle Impostazioni o finestra stretta.
+    property <bool> rail: root.sidebar-folded || root.width < 900px;
+    property <length> side-w: root.rail ? 68px : 260px;
+    animate side-w { duration: 180ms; easing: ease-out; }
+    /// Spazio in fondo per la scheda del player, che galleggia sopra la pagina.
+    property <length> player-h: 96px;
+    property <length> card-h: 72px;
+    property <length> card-w: min(1120px, root.width - root.side-w - 32px);
     property <bool> show-right: root.queue-visible && root.page != 5;
     property <bool> playlists-in-side: root.signed-in && !(root.playlists-right && root.show-right);
 
     // The content cannot move the transport controls below the client area.
     content-pane := Rectangle {
-        x: 0px; y: 0px; width: root.width; height: max(0px, root.height - root.player-h); clip: true;
+        x: 0px; y: 0px; width: root.width; height: root.height; clip: true;
         HorizontalLayout { spacing: 0px;
-            // ---- Barra laterale ----
-            Rectangle { width: root.side-w; height: content-pane.height; background: Theme.side;
+            // ---- Barra laterale: menu, poi la libreria; ridotta, una colonna di icone ----
+            Rectangle { width: root.side-w; height: content-pane.height; background: Theme.side; clip: true;
                 Rectangle { x: parent.width - 1px; width: 1px; background: Theme.line; }
-                sidebar-scroll := ScrollView {
-                    x: 0px; y: 0px; width: parent.width; height: parent.height;
-                sidebar-content := VerticalLayout { width: sidebar-scroll.visible-width; height: max(sidebar-scroll.visible-height, self.preferred-height); padding: 14px; padding-top: 16px; spacing: 4px;
-                    HorizontalLayout { height: 44px; spacing: 10px; padding-left: 6px;
+                VerticalLayout { padding: root.rail ? 10px : 14px; padding-top: 14px; padding-bottom: 14px; spacing: 2px;
+                    if !root.rail: HorizontalLayout { height: 44px; spacing: 4px; padding-left: 4px;
                         Image { source: root.app-icon; width: 30px; height: 30px; image-fit: contain; y: (parent.height - self.height) / 2; }
-                        Text { text: "AmbraMusic"; color: Theme.text; font-size: 18px; font-weight: 700; vertical-alignment: center; horizontal-stretch: 1; }
-                        Action { glyph: root.dark-theme ? G.moon : G.sun; width: 34px; height: 34px; icon-size: 17px; y: (parent.height - self.height) / 2;
-                            clicked => { root.set-theme(!root.dark-theme); } }
+                        Text { text: "AmbraMusic"; color: Theme.text; font-size: 17px; font-weight: 700; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                        Action { glyph: root.dark-theme ? G.moon : G.sun; width: 32px; height: 32px; icon-size: 16px; y: (parent.height - self.height) / 2;
+                            label: root.dark-theme ? "Tema chiaro" : "Tema scuro"; clicked => { root.set-theme(!root.dark-theme); } }
+                        if root.width >= 900px: Action { glyph: G.fold; width: 32px; height: 32px; icon-size: 16px; y: (parent.height - self.height) / 2;
+                            label: "Riduci la barra laterale"; clicked => { root.set-folded(true); } }
+                    }
+                    if root.rail: VerticalLayout { spacing: 2px;
+                        Rectangle { height: 44px;
+                            Image { source: root.app-icon; width: 30px; height: 30px; image-fit: contain; x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; } }
+                        if root.width >= 900px: Nav { compact: true; label: "Espandi la barra laterale"; glyph: G.unfold; clicked => { root.set-folded(false); } }
                     }
                     Rectangle { height: 8px; }
-                    Nav { label: "Home"; glyph: G.home; active: root.page == 0 && !root.np-visible; clicked => { root.go(0); } }
-                    Nav { label: "Cerca"; glyph: G.search; active: root.page == 1 && !root.np-visible; clicked => { root.go(1); search-box.focus-input(); } }
-                    Nav { label: "Libreria"; glyph: G.library; active: root.page == 2 && !root.np-visible; clicked => { root.go(2); } }
-                    Nav { label: "I tuoi mi piace"; glyph: G.heart; active: root.page == 3 && !root.np-visible; clicked => { root.go(3); } }
-                    Nav { label: "Preferiti locali"; glyph: G.star; active: root.page == 4 && !root.np-visible; clicked => { root.go(4); } }
-                    Nav { label: "Impostazioni"; glyph: G.settings; active: root.page == 5 && !root.np-visible; clicked => { root.open-settings(root.settings-tab); } }
-                    Rectangle { height: 8px; }
+                    Nav { compact: root.rail; label: "Home"; glyph: G.home; active: root.page == 0 && !root.np-visible; clicked => { root.go(0); } }
+                    Nav { compact: root.rail; label: "Cerca"; glyph: G.search; active: root.page == 1 && !root.np-visible; clicked => { root.go(1); search-box.focus-input(); } }
+                    Nav { compact: root.rail; label: "Libreria"; glyph: G.library; active: root.page == 2 && !root.np-visible; clicked => { root.go(2); } }
+                    Nav { compact: root.rail; label: "I tuoi mi piace"; glyph: G.heart; active: root.page == 3 && !root.np-visible; clicked => { root.go(3); } }
+                    Nav { compact: root.rail; label: "Preferiti locali"; glyph: G.star; active: root.page == 4 && !root.np-visible; clicked => { root.go(4); } }
+                    Nav { compact: root.rail; label: "Impostazioni"; glyph: G.settings; active: root.page == 5 && !root.np-visible; clicked => { root.open-settings(root.settings-tab); } }
+                    Rectangle { height: 10px; }
                     Rectangle { height: 1px; background: Theme.line; }
-                    Rectangle { height: 6px; }
-                    if root.playlists-in-side: Text { text: "PLAYLIST"; color: Theme.faint; font-size: 11px; letter-spacing: 1.5px; height: 24px; vertical-alignment: center; }
-                    if root.playlists-in-side: ScrollView { height: max(100px, sidebar-scroll.visible-height - 410px); vertical-stretch: 1;
-                        VerticalLayout { spacing: 1px; padding-right: 10px;
-                            for p[i] in root.library: LibraryRow { item: p; open => { root.np-visible = false; root.open-library(i); } }
-                            if root.library.length == 0: Text { text: root.library-loaded ? "Nessuna playlist." : "Caricamento delle playlist…"; color: Theme.faint; font-size: 12px; height: 40px; }
+                    Rectangle { height: 8px; }
+                    // La tua libreria: cerca per nome e ordine alfabetico, come in Limusic 2.0.
+                    if root.playlists-in-side && !root.rail: HorizontalLayout { height: 34px; spacing: 2px; padding-left: 6px;
+                        SectionLabel { text: "LA TUA LIBRERIA"; horizontal-stretch: 1; }
+                        Action { glyph: G.search; width: 30px; height: 30px; icon-size: 15px; selected: root.library-find; y: (parent.height - self.height) / 2;
+                            label: "Cerca nella libreria";
+                            clicked => {
+                                root.library-find = !root.library-find;
+                                if !root.library-find && root.library-filter != "" { root.library-filter = ""; root.library-view("", root.library-az); }
+                                if root.library-find { find-box.focus-input(); }
+                            } }
+                        Action { glyph: G.az; width: 30px; height: 30px; icon-size: 15px; selected: root.library-az; y: (parent.height - self.height) / 2;
+                            label: root.library-az ? "Ordine di YouTube" : "Ordine alfabetico";
+                            clicked => { root.library-az = !root.library-az; root.library-view(root.library-filter, root.library-az); } }
+                    }
+                    Rectangle { height: root.playlists-in-side && !root.rail && root.library-find ? 44px : 0px; visible: self.height > 0; clip: true;
+                        animate height { duration: 150ms; easing: ease-out; }
+                        find-box := SearchField { y: 4px; height: 36px; text <=> root.library-filter; placeholder: "Trova una playlist";
+                            edited(t) => { root.library-view(t, root.library-az); }
+                            accepted(t) => { if root.library-index.length > 0 { root.np-visible = false; root.open-library(root.library-index[0]); } }
+                            cleared => { root.library-view("", root.library-az); } } }
+                    if root.playlists-in-side: ScrollView { vertical-stretch: 1;
+                        VerticalLayout { spacing: 1px; padding-right: root.rail ? 0px : 8px; alignment: start;
+                            for p[i] in root.library: LibraryRow { item: p; compact: root.rail;
+                                playing: root.queue-source != "" && p.title == root.queue-source;
+                                open => { root.np-visible = false; root.open-library(root.library-index[i]); } }
+                            if root.library.length == 0 && !root.rail: Text { color: Theme.faint; font-size: 12px; height: 40px; vertical-alignment: center; wrap: word-wrap;
+                                text: root.library-filter != "" ? "Nessuna playlist con questo nome." : root.library-loaded ? "Nessuna playlist." : "Caricamento delle playlist…"; }
                         }
                     }
-                    if !root.signed-in: Rectangle { vertical-stretch: 1; }
-                    if !root.signed-in && !root.demo: Rectangle { height: 118px; border-radius: 12px; background: Theme.card; border-width: 1px; border-color: Theme.line;
-                        VerticalLayout { padding: 12px; spacing: 8px;
+                    if !root.playlists-in-side: Rectangle { vertical-stretch: 1; }
+                    if !root.signed-in && !root.demo && !root.rail: Rectangle { height: 122px; border-radius: 14px; background: Theme.card; border-width: 1px; border-color: Theme.line;
+                        VerticalLayout { padding: 14px; spacing: 10px;
                             Text { text: "Accedi per vedere le tue playlist e i brani che ti piacciono."; color: Theme.muted; font-size: 13px; wrap: word-wrap; }
                             Action { text: "Accedi con Google"; accent: true; height: 34px; font-size: 13px; clicked => { root.open-settings(0); } }
                         }
                     }
-                    if root.demo: Rectangle { height: 70px; border-radius: 12px; background: Theme.card;
+                    if root.demo && !root.rail: Rectangle { height: 70px; border-radius: 14px; background: Theme.card; border-width: 1px; border-color: Theme.line;
                         VerticalLayout { padding: 12px; spacing: 4px;
                             Text { text: "MODALITÀ DEMO"; color: Theme.accent; font-size: 12px; font-weight: 700; }
                             Text { text: "Dati di esempio, nessun account."; color: Theme.muted; font-size: 12px; wrap: word-wrap; }
                         }
                     }
-                    if !root.playlists-in-side && root.signed-in: Rectangle { vertical-stretch: 1; }
-                }
                 }
             }
             // ---- Contenuto ----
@@ -970,127 +1133,141 @@ export component AppWindow inherits Window {
                         }
                     }
                     if root.page == 5: settings-view := Rectangle {
-                        // Finestra stretta: colonna delle schede e margini più piccoli, più spazio al riquadro.
-                        HorizontalLayout { padding: settings-view.width < 760px ? 16px : 26px; padding-top: 6px; spacing: settings-view.width < 760px ? 14px : 26px;
-                            settings-nav-scroll := ScrollView { width: settings-view.width < 760px ? 142px : 170px;
-                            VerticalLayout { width: settings-nav-scroll.visible-width; spacing: 4px; alignment: start;
-                                Text { text: "Impostazioni"; color: Theme.text; font-size: 20px; font-weight: 700; overflow: elide; height: 42px; vertical-alignment: center; }
-                                Nav { label: "Account"; glyph: G.account; active: root.settings-tab == 0; clicked => { root.settings-tab = 0; } }
-                                Nav { label: "Generale"; glyph: G.settings; active: root.settings-tab == 1; clicked => { root.settings-tab = 1; } }
-                                Nav { label: "Aspetto"; glyph: G.sun; active: root.settings-tab == 2; clicked => { root.settings-tab = 2; } }
+                        // Impostazioni come in Limusic 2.0: una colonna di schede a sinistra, a destra la
+                        // testata e sezioni con il titolo sopra una scheda di righe.
+                        property <bool> narrow: self.width < 760px;
+                        HorizontalLayout { padding: settings-view.narrow ? 14px : 24px; padding-top: 4px; padding-bottom: 8px; spacing: settings-view.narrow ? 14px : 24px;
+                            VerticalLayout { width: settings-view.narrow ? 150px : 186px; spacing: 3px;
+                                Text { text: "Impostazioni"; color: Theme.text; font-size: 22px; font-weight: 700; overflow: elide; height: 46px; vertical-alignment: center; }
+                                Nav { label: "Account"; glyph: G.person; active: root.settings-tab == 0; clicked => { root.settings-tab = 0; } }
+                                Nav { label: "Generale"; glyph: G.sliders; active: root.settings-tab == 1; clicked => { root.settings-tab = 1; } }
+                                Nav { label: "Aspetto"; glyph: G.palette; active: root.settings-tab == 2; clicked => { root.settings-tab = 2; } }
                                 Nav { label: "Riproduzione"; glyph: G.play; active: root.settings-tab == 3; clicked => { root.settings-tab = 3; } }
-                                Nav { label: "Archivio e cache"; glyph: G.disc; active: root.settings-tab == 4; clicked => { root.settings-tab = 4; } }
-                                Nav { label: "Aiuto e info"; glyph: G.music; active: root.settings-tab == 5; clicked => { root.settings-tab = 5; } }
+                                Nav { label: "Archivio"; glyph: G.storage; active: root.settings-tab == 4; clicked => { root.settings-tab = 4; } }
+                                Nav { label: "Informazioni"; glyph: G.info; active: root.settings-tab == 5; clicked => { root.settings-tab = 5; } }
+                                Rectangle { vertical-stretch: 1; }
+                                Text { text: "AmbraMusic " + root.version; color: Theme.faint; font-size: 12px; height: 24px; vertical-alignment: center; overflow: elide; }
                             }
-                            }
-                            Rectangle { horizontal-stretch: 1; border-radius: 16px; background: Theme.card; border-width: 1px; border-color: Theme.line;
-                                settings-scroll := ScrollView {
-                                    VerticalLayout { width: settings-scroll.visible-width; padding: 16px; padding-right: 20px; spacing: 12px; alignment: start;
-                                        if root.settings-tab == 0: VerticalLayout { spacing: 12px;
-                                            Text { text: "Account"; color: Theme.text; font-size: 20px; font-weight: 700; }
-                                            Text { text: "Il tuo account YouTube Music."; color: Theme.muted; font-size: 13px; }
-                                            if root.signed-in: Rectangle { height: 62px; border-radius: 12px; background: Theme.selected;
-                                                HorizontalLayout { padding-left: 14px; padding-right: 14px; spacing: 12px;
-                                                    Avatar { width: 40px; height: 40px; source: root.account-avatar; has-image: root.has-avatar; name: root.account-initial; y: (parent.height - self.height) / 2; }
-                                                    VerticalLayout { alignment: center; spacing: 3px;
-                                                        Text { text: root.account; color: Theme.text; font-size: 14px; font-weight: 600; overflow: elide; }
-                                                        Text { text: root.session-saved ? "Accesso salvato su questo PC: resta attivo al prossimo avvio." : "Accesso attivo solo per questa sessione."; color: Theme.muted; font-size: 12px; overflow: elide; }
-                                                    }
-                                                }
+                            settings-scroll := ScrollView { horizontal-stretch: 1;
+                                property <length> row-w: max(1px, self.visible-width - 32px);
+                                property <length> ctl: self.visible-width < 470px ? 150px : 220px;
+                                VerticalLayout { width: settings-scroll.visible-width; padding-right: 2px; padding-bottom: 12px; spacing: 22px; alignment: start;
+                                    VerticalLayout { spacing: 4px; padding-top: 10px;
+                                        Text { color: Theme.text; font-size: 22px; font-weight: 700;
+                                            text: root.settings-tab == 0 ? "Account" : root.settings-tab == 1 ? "Generale" : root.settings-tab == 2 ? "Aspetto"
+                                                : root.settings-tab == 3 ? "Riproduzione" : root.settings-tab == 4 ? "Archivio" : "Informazioni"; }
+                                        Text { color: Theme.muted; font-size: 13px; wrap: word-wrap;
+                                            text: root.settings-tab == 0 ? "Il tuo account YouTube Music." : root.settings-tab == 1 ? "Finestra e integrazioni con il sistema."
+                                                : root.settings-tab == 2 ? "Colori e disposizione della finestra." : root.settings-tab == 3 ? "Cosa succede quando la coda finisce."
+                                                : root.settings-tab == 4 ? "File salvati su questo PC." : "Versione, collegamenti e crediti."; }
+                                    }
+                                    // ---- Account ----
+                                    if root.settings-tab == 0: SettingsSection { title: "ACCOUNT";
+                                        if root.signed-in: HorizontalLayout { padding-top: 12px; padding-bottom: 12px; spacing: 12px;
+                                            Avatar { width: 44px; height: 44px; source: root.account-avatar; has-image: root.has-avatar; name: root.account-initial; y: (parent.height - self.height) / 2; }
+                                            VerticalLayout { alignment: center; spacing: 3px;
+                                                Text { text: root.account; color: Theme.text; font-size: 15px; font-weight: 600; overflow: elide; }
+                                                Text { text: root.session-saved ? "Accesso salvato su questo PC: resta attivo al prossimo avvio." : "Accesso attivo solo per questa sessione.";
+                                                    color: Theme.muted; font-size: 12px; wrap: word-wrap; width: max(1px, settings-scroll.row-w - 60px); }
                                             }
-                                            if root.signed-in && settings-scroll.visible-width >= 430px: HorizontalLayout { spacing: 10px; alignment: start;
-                                                if root.google-login-available: Pill { glyph: G.refresh; text: "Cambia account Google"; clicked => { root.google-login(true); } }
-                                                Pill { glyph: G.login; text: "Esci"; clicked => { root.logout(); } }
-                                            }
-                                            // Riquadro stretto: i due pulsanti uno sotto l'altro.
-                                            if root.signed-in && root.google-login-available && settings-scroll.visible-width < 430px: HorizontalLayout { alignment: start;
-                                                Pill { glyph: G.refresh; text: "Cambia account Google"; clicked => { root.google-login(true); } } }
-                                            if root.signed-in && settings-scroll.visible-width < 430px: HorizontalLayout { alignment: start;
-                                                Pill { glyph: G.login; text: "Esci"; clicked => { root.logout(); } } }
-                                            if !root.signed-in && root.google-login-available && !root.login-pending: HorizontalLayout { alignment: start;
-                                                Pill { glyph: G.login; text: "Accedi con Google"; accent: true; clicked => { root.google-login(false); } } }
-                                            if root.login-pending: HorizontalLayout { spacing: 10px; height: 40px;
-                                                Spinner { width: 22px; height: 22px; y: (parent.height - self.height) / 2; }
-                                                Text { text: "Completa l'accesso nella finestra di Google…"; color: Theme.text; vertical-alignment: center; horizontal-stretch: 1; }
-                                                Action { text: "Annulla accesso"; width: 130px; clicked => { root.cancel-login(); } }
-                                            }
-                                            if !root.signed-in: Text { text: root.google-login-available
+                                        }
+                                        if root.signed-in: Divider { }
+                                        if root.signed-in && root.google-login-available: SettingRow { avail: settings-scroll.row-w; control: 150px; label: "Cambia account"; hint: "Accedi con un altro account Google.";
+                                            Pill { glyph: G.refresh; text: "Cambia"; y: (parent.height - self.height) / 2; clicked => { root.google-login(true); } } }
+                                        if root.signed-in && root.google-login-available: Divider { }
+                                        if root.signed-in: SettingRow { avail: settings-scroll.row-w; control: 150px; label: "Esci"; hint: "Scollega l'account da AmbraMusic su questo PC.";
+                                            Pill { glyph: G.login; text: "Esci"; y: (parent.height - self.height) / 2; clicked => { root.logout(); } } }
+                                        if !root.signed-in && !root.login-pending: VerticalLayout { padding-top: 14px; padding-bottom: 14px; spacing: 12px;
+                                            Text { color: Theme.muted; wrap: word-wrap; width: settings-scroll.row-w; font-size: 13px;
+                                                text: root.google-login-available
                                                     ? "Si apre la pagina ufficiale di Google in una finestra dell'app. Password e codici li inserisci solo lì: AmbraMusic riceve unicamente la sessione di YouTube Music, che resta salvata su questo PC cifrata con il tuo utente Windows."
-                                                    : "Su questo sistema il login integrato non è disponibile: usa il Cookie header.";
-                                                color: Theme.muted; wrap: word-wrap; width: max(1px, settings-scroll.visible-width - 36px); font-size: 13px; }
-                                            if !root.signed-in: HorizontalLayout { alignment: start;
-                                                Pill { glyph: root.advanced-visible || !root.google-login-available ? G.down : G.right; text: "Avanzate: Cookie header";
-                                                    clicked => { root.advanced-visible = !root.advanced-visible; } } }
-                                            if !root.signed-in && (root.advanced-visible || !root.google-login-available): VerticalLayout { spacing: 8px;
-                                                Text { text: "Da music.youtube.com (F12 → Rete) copia il valore dell'intestazione Cookie di una richiesta youtubei/v1. Deve contenere SAPISID."; color: Theme.faint; wrap: word-wrap; width: max(1px, settings-scroll.visible-width - 36px); font-size: 12px; }
-                                                cookie := TextEdit { height: 74px; text: ""; }
-                                                HorizontalLayout { spacing: 10px; alignment: start;
-                                                    Pill { glyph: G.login; text: "Collega con il cookie"; clicked => { root.login(cookie.text); cookie.text = ""; } }
-                                                    Pill { glyph: G.external; text: "Apri YouTube Music"; clicked => { root.browser(); } }
-                                                }
+                                                    : "Su questo sistema il login integrato non è disponibile: usa il Cookie header qui sotto."; }
+                                            if root.google-login-available: HorizontalLayout { alignment: start;
+                                                Pill { glyph: G.login; text: "Accedi con Google"; accent: true; clicked => { root.google-login(false); } } }
+                                        }
+                                        if root.login-pending: HorizontalLayout { spacing: 10px; height: 60px;
+                                            Spinner { width: 22px; height: 22px; y: (parent.height - self.height) / 2; }
+                                            Text { text: "Completa l'accesso nella finestra di Google…"; color: Theme.text; vertical-alignment: center; horizontal-stretch: 1; wrap: word-wrap; }
+                                            Action { text: "Annulla"; width: 90px; y: (parent.height - self.height) / 2; clicked => { root.cancel-login(); } }
+                                        }
+                                    }
+                                    if root.settings-tab == 0 && !root.signed-in: SettingsSection { title: "AVANZATE";
+                                        SettingRow { avail: settings-scroll.row-w; control: 42px; label: "Accesso con il Cookie header"; hint: "Per chi preferisce non usare la finestra di Google.";
+                                            Action { glyph: root.advanced-visible || !root.google-login-available ? G.down : G.right; width: 36px; y: (parent.height - self.height) / 2;
+                                                label: "Mostra"; clicked => { root.advanced-visible = !root.advanced-visible; } } }
+                                        if root.advanced-visible || !root.google-login-available: VerticalLayout { spacing: 10px; padding-bottom: 14px;
+                                            Text { text: "Da music.youtube.com (F12 → Rete) copia il valore dell'intestazione Cookie di una richiesta youtubei/v1. Deve contenere SAPISID.";
+                                                color: Theme.faint; wrap: word-wrap; width: settings-scroll.row-w; font-size: 12px; }
+                                            cookie := TextEdit { height: 74px; text: ""; }
+                                            HorizontalLayout { spacing: 10px; alignment: start;
+                                                Pill { glyph: G.login; text: "Collega"; clicked => { root.login(cookie.text); cookie.text = ""; } }
+                                                Pill { glyph: G.external; text: "Apri YouTube Music"; clicked => { root.browser(); } }
                                             }
                                         }
-                                        if root.settings-tab == 1: VerticalLayout { spacing: 6px;
-                                            Text { text: "Generale"; color: Theme.text; font-size: 20px; font-weight: 700; }
-                                            Text { text: "Sistema e integrazioni."; color: Theme.muted; font-size: 13px; }
-                                            SettingRow { avail: max(1px, settings-scroll.visible-width - 36px); label: "Chiudendo la finestra, resta nell'area di notifica"; hint: "Il pulsante X della finestra la nasconde: la musica continua e AmbraMusic resta nell'area di notifica. Per uscire usa Esci dal menu dell'icona.";
-                                                Toggle { checked <=> root.close-to-tray; y: (parent.height - self.height) / 2; toggled(on) => { root.setting("close_to_tray", on); } } }
-                                            SettingRow { avail: max(1px, settings-scroll.visible-width - 36px); label: "Commenti dei brani"; hint: "Mostra la scheda Commenti nel pannello di destra. Spenta, non si scarica nessun commento.";
-                                                Toggle { checked <=> root.comments-enabled; y: (parent.height - self.height) / 2; toggled(on) => { root.setting("comments", on); } } }
-                                            SettingRow { avail: max(1px, settings-scroll.visible-width - 36px); label: "Stato su Discord"; hint: "Il brano che stai ascoltando compare sul tuo profilo Discord.";
-                                                Toggle { checked <=> root.discord-enabled; y: (parent.height - self.height) / 2; toggled(on) => { root.discord(on); } } }
-                                        }
-                                        if root.settings-tab == 2: VerticalLayout { spacing: 6px;
-                                            Text { text: "Aspetto"; color: Theme.text; font-size: 20px; font-weight: 700; }
-                                            Text { text: "Colori e disposizione."; color: Theme.muted; font-size: 13px; }
-                                            SettingRow { avail: max(1px, settings-scroll.visible-width - 36px); control: settings-scroll.visible-width < 430px ? 150px : 220px; label: "Chiaro o scuro"; hint: "";
-                                                Segmented { width: settings-scroll.visible-width < 430px ? 150px : 220px; left: "Scuro"; right: "Chiaro"; right-on: !root.dark-theme; y: (parent.height - self.height) / 2; picked(light) => { root.set-theme(!light); } } }
-                                            SettingRow { avail: max(1px, settings-scroll.visible-width - 36px); control: settings-scroll.visible-width < 430px ? 150px : 220px; label: "Posizione delle playlist"; hint: "Nella barra laterale a sinistra oppure nel pannello di destra, accanto alla coda.";
-                                                Segmented { width: settings-scroll.visible-width < 430px ? 150px : 220px; left: "Sinistra"; right: "Destra"; right-on: root.playlists-right; y: (parent.height - self.height) / 2;
-                                                    picked(r) => { root.playlists-right = r; root.setting("playlists_right", r); } } }
-                                            SettingRow { avail: max(1px, settings-scroll.visible-width - 36px); label: "Mostra la copertina grande all'avvio di un brano"; hint: "Appena parte un brano si apre la vista Ora in ascolto.";
-                                                Toggle { checked <=> root.open-player; y: (parent.height - self.height) / 2; toggled(on) => { root.setting("open_player", on); } } }
-                                        }
-                                        if root.settings-tab == 3: VerticalLayout { spacing: 6px;
-                                            Text { text: "Riproduzione"; color: Theme.text; font-size: 20px; font-weight: 700; }
-                                            Text { text: "Comportamento della coda."; color: Theme.muted; font-size: 13px; }
-                                            SettingRow { avail: max(1px, settings-scroll.visible-width - 36px); label: "Continua con brani simili"; hint: "Quando la coda finisce, AmbraMusic prosegue con brani affini. Se avvii un singolo brano, la coda si riempie con la sua radio.";
-                                                Toggle { checked <=> root.autoplay; y: (parent.height - self.height) / 2; toggled(on) => { root.setting("autoplay", on); } } }
-                                        }
-                                        if root.settings-tab == 4: VerticalLayout { spacing: 6px;
-                                            Text { text: "Archivio e cache"; color: Theme.text; font-size: 20px; font-weight: 700; }
-                                            Text { text: "File in cache su questo PC."; color: Theme.muted; font-size: 13px; }
-                                            SettingRow { avail: max(1px, settings-scroll.visible-width - 36px); control: 150px; label: "Copertine in cache"; hint: "Le miniature e le copertine grandi vengono riscaricate quando servono.";
-                                                Pill { glyph: G.trash; text: "Svuota cache"; y: (parent.height - self.height) / 2; clicked => { root.clear-cache(); } } }
-                                        }
-                                        if root.settings-tab == 5: VerticalLayout { width: max(1px, settings-scroll.visible-width - 36px); spacing: 10px; alignment: start;
-                                            HorizontalLayout { height: 60px; spacing: 12px;
-                                                Image { source: @image-url("../assets/icon-256.png"); width: 48px; height: 48px; image-fit: contain; y: (parent.height - self.height) / 2; }
-                                                VerticalLayout { alignment: start; spacing: 3px;
-                                                    Text { text: "AmbraMusic"; color: Theme.text; font-size: 22px; font-weight: 700; }
-                                                    Text { text: "Versione " + root.version; color: Theme.accent; font-size: 13px; font-weight: 600; }
-                                                }
+                                    }
+                                    // ---- Generale ----
+                                    if root.settings-tab == 1: SettingsSection { title: "FINESTRA";
+                                        SettingRow { avail: settings-scroll.row-w; label: "Chiudendo la finestra, resta nell'area di notifica"; hint: "La X nasconde la finestra: la musica continua. Per uscire usa Esci dal menu dell'icona.";
+                                            Toggle { checked <=> root.close-to-tray; y: (parent.height - self.height) / 2; toggled(on) => { root.setting("close_to_tray", on); } } }
+                                    }
+                                    if root.settings-tab == 1: SettingsSection { title: "INTEGRAZIONI";
+                                        SettingRow { avail: settings-scroll.row-w; label: "Stato su Discord"; hint: "Il brano che stai ascoltando compare sul tuo profilo Discord.";
+                                            Toggle { checked <=> root.discord-enabled; y: (parent.height - self.height) / 2; toggled(on) => { root.discord(on); } } }
+                                        Divider { }
+                                        SettingRow { avail: settings-scroll.row-w; label: "Commenti dei brani"; hint: "La scheda Commenti accanto alla coda. Spenta, non si scarica nessun commento.";
+                                            Toggle { checked <=> root.comments-enabled; y: (parent.height - self.height) / 2; toggled(on) => { root.setting("comments", on); } } }
+                                    }
+                                    // ---- Aspetto ----
+                                    if root.settings-tab == 2: SettingsSection { title: "TEMA";
+                                        SettingRow { avail: settings-scroll.row-w; control: settings-scroll.ctl; label: "Chiaro o scuro"; hint: "Anche dal pulsante in cima alla barra laterale.";
+                                            Segmented { width: settings-scroll.ctl; left: "Scuro"; right: "Chiaro"; right-on: !root.dark-theme; y: (parent.height - self.height) / 2; picked(light) => { root.set-theme(!light); } } }
+                                    }
+                                    if root.settings-tab == 2: SettingsSection { title: "DISPOSIZIONE";
+                                        SettingRow { avail: settings-scroll.row-w; label: "Barra laterale ridotta"; hint: "Solo icone e copertine. Con la finestra stretta si riduce da sola.";
+                                            Toggle { checked: root.sidebar-folded; y: (parent.height - self.height) / 2; toggled(on) => { root.set-folded(on); } } }
+                                        Divider { }
+                                        SettingRow { avail: settings-scroll.row-w; control: settings-scroll.ctl; label: "Posizione delle playlist"; hint: "Nella barra laterale oppure nel pannello di destra, accanto alla coda.";
+                                            Segmented { width: settings-scroll.ctl; left: "Sinistra"; right: "Destra"; right-on: root.playlists-right; y: (parent.height - self.height) / 2;
+                                                picked(r) => { root.playlists-right = r; root.setting("playlists_right", r); } } }
+                                        Divider { }
+                                        SettingRow { avail: settings-scroll.row-w; label: "Copertina grande all'avvio di un brano"; hint: "Appena parte un brano si apre la vista In riproduzione.";
+                                            Toggle { checked <=> root.open-player; y: (parent.height - self.height) / 2; toggled(on) => { root.setting("open_player", on); } } }
+                                    }
+                                    // ---- Riproduzione ----
+                                    if root.settings-tab == 3: SettingsSection { title: "CODA";
+                                        SettingRow { avail: settings-scroll.row-w; label: "Continua con brani simili"; hint: "Finita la coda si prosegue con brani affini. Un singolo brano riempie la coda con la sua radio. Anche dal pulsante ∞ della coda.";
+                                            Toggle { checked <=> root.autoplay; y: (parent.height - self.height) / 2; toggled(on) => { root.setting("autoplay", on); } } }
+                                    }
+                                    // ---- Archivio ----
+                                    if root.settings-tab == 4: SettingsSection { title: "CACHE";
+                                        SettingRow { avail: settings-scroll.row-w; control: 150px; label: "Copertine in cache"; hint: "Miniature e copertine grandi: si riscaricano quando servono.";
+                                            Pill { glyph: G.trash; text: "Svuota"; y: (parent.height - self.height) / 2; clicked => { root.clear-cache(); } } }
+                                    }
+                                    // ---- Informazioni ----
+                                    if root.settings-tab == 5: SettingsSection { title: "AMBRAMUSIC";
+                                        HorizontalLayout { padding-top: 14px; padding-bottom: 14px; spacing: 14px;
+                                            Image { source: @image-url("../assets/icon-256.png"); width: 52px; height: 52px; image-fit: contain; y: (parent.height - self.height) / 2; }
+                                            VerticalLayout { alignment: center; spacing: 3px;
+                                                Text { text: "AmbraMusic"; color: Theme.text; font-size: 20px; font-weight: 700; }
+                                                Text { text: "Versione " + root.version + " · YouTube Music sul desktop Windows"; color: Theme.muted; font-size: 12px; wrap: word-wrap; width: max(1px, settings-scroll.row-w - 70px); }
                                             }
-                                            Text { text: "YouTube Music sul desktop Windows."; color: Theme.muted; font-size: 13px; wrap: word-wrap; }
-                                            // Con il pannello stretto i due pulsanti vanno uno sotto l'altro invece di uscire dal riquadro.
-                                            if settings-scroll.visible-width - 36px >= 300px: HorizontalLayout { alignment: start; spacing: 10px; padding-top: 6px;
-                                                Pill { glyph: G.external; text: "GitHub"; accent: true; clicked => { root.open-url("https://github.com/Kyo89-sudo/AmbraMusic"); } }
-                                                Pill { glyph: G.refresh; text: "Versioni"; clicked => { root.open-url("https://github.com/Kyo89-sudo/AmbraMusic/releases"); } }
-                                            }
-                                            if settings-scroll.visible-width - 36px < 300px: HorizontalLayout { alignment: start; padding-top: 6px;
-                                                Pill { glyph: G.external; text: "GitHub"; accent: true; clicked => { root.open-url("https://github.com/Kyo89-sudo/AmbraMusic"); } } }
-                                            if settings-scroll.visible-width - 36px < 300px: HorizontalLayout { alignment: start;
-                                                Pill { glyph: G.refresh; text: "Versioni"; clicked => { root.open-url("https://github.com/Kyo89-sudo/AmbraMusic/releases"); } } }
+                                        }
+                                        Divider { }
+                                        SettingRow { avail: settings-scroll.row-w; control: 150px; label: "Codice sorgente"; hint: "github.com/Kyo89-sudo/AmbraMusic";
+                                            Pill { glyph: G.external; text: "GitHub"; y: (parent.height - self.height) / 2; clicked => { root.open-url("https://github.com/Kyo89-sudo/AmbraMusic"); } } }
+                                        Divider { }
+                                        SettingRow { avail: settings-scroll.row-w; control: 150px; label: "Versioni"; hint: "Le note di ogni versione e gli installer.";
+                                            Pill { glyph: G.refresh; text: "Apri"; y: (parent.height - self.height) / 2; clicked => { root.open-url("https://github.com/Kyo89-sudo/AmbraMusic/releases"); } } }
+                                        Divider { }
+                                        SettingRow { avail: settings-scroll.row-w; control: 150px; label: "Segnala un problema"; hint: "Apre una segnalazione su GitHub.";
+                                            Pill { glyph: G.external; text: "Segnala"; y: (parent.height - self.height) / 2; clicked => { root.open-url("https://github.com/Kyo89-sudo/AmbraMusic/issues"); } } }
+                                    }
+                                    if root.settings-tab == 5: SettingsSection { title: "CREDITI";
+                                        VerticalLayout { padding-top: 14px; padding-bottom: 14px; spacing: 8px;
+                                            Text { text: "Sviluppato da Kyo89-sudo in Rust e Slint, a partire da Limusic di SimoHypers e contributori."; color: Theme.muted; font-size: 13px; wrap: word-wrap; width: settings-scroll.row-w; }
                                             HorizontalLayout { alignment: start;
-                                                Pill { glyph: G.external; text: "Segnala un problema"; clicked => { root.open-url("https://github.com/Kyo89-sudo/AmbraMusic/issues"); } }
-                                            }
-                                            Rectangle { height: 1px; background: Theme.line; }
-                                            Text { text: "CREDITI"; color: Theme.faint; font-size: 11px; letter-spacing: 1.5px; horizontal-alignment: left; }
-                                            Text { text: "Sviluppato da Kyo89-sudo in Rust e Slint, a partire da Limusic di SimoHypers e contributori."; color: Theme.muted; font-size: 13px; wrap: word-wrap; width: max(1px, settings-scroll.visible-width - 36px); horizontal-alignment: left; }
-                                            HorizontalLayout { alignment: start;
-                                                Action { text: "github.com/SimoHypers/limusic"; font-size: 13px; width: min(230px, max(1px, settings-scroll.visible-width - 36px)); clicked => { root.open-url("https://github.com/SimoHypers/limusic"); } }
-                                            }
-                                            Text { text: "GPL-3.0-or-later · Icone Lucide (ISC) · Slint (GPLv3).\nNessuna affiliazione con Google, YouTube o Discord."; color: Theme.faint; font-size: 12px; wrap: word-wrap; width: max(1px, settings-scroll.visible-width - 36px); horizontal-alignment: left; }
+                                                Action { text: "github.com/SimoHypers/limusic"; font-size: 13px; width: min(240px, settings-scroll.row-w); clicked => { root.open-url("https://github.com/SimoHypers/limusic"); } } }
+                                            Text { text: "GPL-3.0-or-later · Icone Lucide (ISC) · Slint (GPLv3).\nNessuna affiliazione con Google, YouTube o Discord."; color: Theme.faint; font-size: 12px; wrap: word-wrap; width: settings-scroll.row-w; }
                                         }
                                     }
                                 }
@@ -1099,18 +1276,19 @@ export component AppWindow inherits Window {
                     }
                 }
                 Rectangle { height: 26px;
-                    HorizontalLayout { padding-left: 26px; padding-right: 26px; spacing: 8px;
+                    HorizontalLayout { padding-left: 24px; padding-right: 24px; spacing: 8px;
                         if root.busy: Spinner { width: 14px; height: 14px; y: (parent.height - self.height) / 2; }
                         Text { text: root.status; color: Theme.faint; font-size: 12px; overflow: elide; vertical-alignment: center; horizontal-stretch: 1; }
                     }
                 }
+                Rectangle { height: root.player-h; }
             }
             // ---- Pannello di destra: coda (e playlist se scelto) ----
-            if root.show-right: Rectangle { width: 250px; background: Theme.bar;
+            if root.show-right: Rectangle { width: root.width < 1100px ? 280px : 310px; background: Theme.bar;
                 Rectangle { x: 0; width: 1px; background: Theme.line; }
-                VerticalLayout { padding: 14px; spacing: 10px;
+                VerticalLayout { padding: 14px; padding-bottom: root.player-h; spacing: 10px;
                     HorizontalLayout { height: 32px; spacing: 12px;
-                        PanelTab { text: "In coda"; active: root.right-tab == 0 || (root.right-tab == 1 && !(root.playlists-right && root.signed-in)) || (root.right-tab == 2 && !root.comments-enabled);
+                        PanelTab { text: "Coda"; active: root.right-tab == 0 || (root.right-tab == 1 && !(root.playlists-right && root.signed-in)) || (root.right-tab == 2 && !root.comments-enabled);
                             clicked => { root.right-tab = 0; root.panel-tab(0); } }
                         if root.comments-enabled: PanelTab { text: "Commenti"; badge: root.comments-state == 1 ? root.comments-count : ""; active: root.right-tab == 2;
                             clicked => { root.right-tab = 2; root.comments-open(); } }
@@ -1119,12 +1297,38 @@ export component AppWindow inherits Window {
                         Action { glyph: G.close; icon-size: 15px; width: 30px; height: 30px; label: "Chiudi il pannello"; clicked => { root.queue-visible = false; root.comments-hid-panel = false; } }
                     }
                     if root.right-tab == 0 || (root.right-tab == 1 && !(root.playlists-right && root.signed-in)) || (root.right-tab == 2 && !root.comments-enabled): VerticalLayout { spacing: 8px; vertical-stretch: 1;
-                        Text { text: root.queue-source != "" ? "Stai ascoltando da " + root.queue-source : root.queue.length + " brani"; color: Theme.muted; font-size: 12px; overflow: elide; }
+                        // Da dove suona la coda, quanto manca e i suoi modi, come la testata della coda di Limusic 2.0.
+                        if root.queue.length > 0: Rectangle { height: 66px; border-radius: 14px; background: Theme.card; border-width: 1px; border-color: Theme.line;
+                            HorizontalLayout { padding: 10px; spacing: 11px;
+                                CoverArt { width: 46px; height: 46px; border-radius: 9px; y: (parent.height - self.height) / 2;
+                                    source: root.track-cover; has-cover: root.track-has-cover; tint: root.np-tint; kind: "playlist"; }
+                                VerticalLayout { alignment: center; spacing: 2px;
+                                    SectionLabel { text: "IN RIPRODUZIONE DA"; font-size: 10px; }
+                                    Text { text: root.queue-source != "" ? root.queue-source : "La tua coda"; color: Theme.text; font-size: 13px; font-weight: 700; overflow: elide; }
+                                    Text { text: root.queue-left; color: Theme.muted; font-size: 11px; overflow: elide; }
+                                }
+                            }
+                        }
+                        if root.queue.length > 0: HorizontalLayout { height: 34px; spacing: 2px;
+                            ModeButton { glyph: G.shuffle; on: root.shuffle; label: "Riproduzione casuale"; clicked => { root.shuffle = !root.shuffle; root.set-shuffle(root.shuffle); } }
+                            ModeButton { glyph: root.repeat == 2 ? G.repeat-one : G.repeat; on: root.repeat > 0; label: root.repeat == 0 ? "Ripeti tutto" : root.repeat == 1 ? "Ripeti il brano" : "Non ripetere";
+                                clicked => { root.repeat = mod(root.repeat + 1, 3); root.set-repeat(root.repeat); } }
+                            ModeButton { glyph: G.infinity; on: root.autoplay; label: "Continua con brani simili";
+                                clicked => { root.autoplay = !root.autoplay; root.setting("autoplay", root.autoplay); } }
+                            Rectangle { horizontal-stretch: 1; }
+                            if root.queue-index >= 0 && root.queue-index < root.queue.length - 1: Action { glyph: G.clear-list; width: 34px; height: 34px; icon-size: 16px;
+                                label: "Togli i brani a seguire"; clicked => { root.clear-upcoming(); } }
+                        }
                         ScrollView { vertical-stretch: 1;
-                            VerticalLayout { spacing: 2px; padding-right: 12px;
-                                for row[index] in root.queue: QueueRow { item: row; current: index == root.queue-index;
+                            VerticalLayout { spacing: 2px; padding-right: 10px; alignment: start;
+                                for row[index] in root.queue: QueueRow { item: row; current: index == root.queue-index; played: root.queue-index >= 0 && index < root.queue-index;
+                                    heading: index == root.queue-index ? "IN RIPRODUZIONE" : index == root.queue-index + 1 ? "A SEGUIRE" : index == 0 && root.queue-index > 0 ? "GIÀ ASCOLTATI" : "";
                                     play => { root.play-queue(index); } remove => { root.remove-queue(index); } }
-                                if root.queue.length == 0: Text { text: "La coda è vuota.\nUsa + per aggiungere brani."; color: Theme.faint; wrap: word-wrap; height: 90px; }
+                                if root.queue.length == 0: VerticalLayout { padding-top: 30px; spacing: 10px; alignment: start;
+                                    Icon { text: G.queue; size: 30px; color: Theme.faint; x: (parent.width - self.width) / 2; }
+                                    Text { text: "La coda è vuota"; color: Theme.text; font-size: 14px; font-weight: 600; horizontal-alignment: center; }
+                                    Text { text: "Avvia un brano o una playlist, oppure usa + per aggiungere brani."; color: Theme.faint; font-size: 12px; wrap: word-wrap; horizontal-alignment: center; }
+                                }
                             }
                         }
                     }
@@ -1202,66 +1406,82 @@ export component AppWindow inherits Window {
             }
         }
     }
-    // Anchored to the window, independent of the content's minimum height.
-    Rectangle { y: root.height - root.player-h; width: root.width;
-            height: root.player-h; background: Theme.player;
-            if root.track-has-cover: Rectangle { background: @linear-gradient(90deg, root.np-tint.with-alpha(Theme.dark ? 0.16 : 0.10) 0%, root.np-tint.with-alpha(0) 75%); }
-            Rectangle { y: 0; height: 1px; background: Theme.line; }
-            HorizontalLayout { padding-left: 16px; padding-right: 16px; spacing: 12px;
-                HorizontalLayout { width: 250px; spacing: 6px;
-                    now := Rectangle { horizontal-stretch: 1; border-radius: 10px; background: now-touch.has-hover ? Theme.hover : transparent; height: 64px; y: (parent.height - self.height) / 2;
-                        HorizontalLayout { padding-left: 6px; padding-right: 8px; spacing: 12px;
-                            CoverArt { width: 44px; height: 44px; border-radius: 8px; y: (parent.height - self.height) / 2;
-                                source: root.track-cover; has-cover: root.track-has-cover; tint: root.np-tint; kind: "song"; }
-                            VerticalLayout { alignment: center; spacing: 4px;
-                                Text { text: root.track-title; color: Theme.text; font-size: 14px; font-weight: 600; overflow: elide; }
-                                Text { text: root.track-artist; color: Theme.muted; font-size: 12px; overflow: elide; }
-                            }
+    // Scheda del player: galleggia sopra il fondo della pagina, centrata a destra della barra
+    // laterale, con i comandi raggruppati per tipo (come la barra di Limusic 2.0).
+    property <length> side-col: (root.card-w - 26px) * 0.3;
+    Rectangle {
+        x: root.side-w + 16px + (root.width - root.side-w - 32px - root.card-w) / 2;
+        y: root.height - root.card-h - 12px; width: root.card-w; height: root.card-h;
+        border-radius: 18px; background: Theme.player; border-width: 1px; border-color: Theme.player-rim;
+        drop-shadow-blur: 22px; drop-shadow-offset-y: 6px; drop-shadow-color: Theme.shadow;
+        TouchArea { }
+        HorizontalLayout { padding-left: 10px; padding-right: 12px; spacing: 10px;
+            // Il brano: copertina e titolo aprono la vista grande; il cuore accanto.
+            HorizontalLayout { width: root.side-col; spacing: 2px;
+                now := Rectangle { horizontal-stretch: 1; border-radius: 12px; height: 58px; y: (parent.height - self.height) / 2;
+                    background: now-touch.has-hover ? Theme.hover : transparent; animate background { duration: 150ms; }
+                    HorizontalLayout { padding-left: 4px; padding-right: 8px; spacing: 11px;
+                        CoverArt { width: 48px; height: 48px; border-radius: 10px; y: (parent.height - self.height) / 2;
+                            source: root.track-cover; has-cover: root.track-has-cover; tint: root.np-tint; kind: "song"; }
+                        VerticalLayout { alignment: center; spacing: 3px;
+                            Text { text: root.track-title; color: now-touch.has-hover && root.track-id != "" ? Theme.accent : Theme.text; font-size: 14px; font-weight: 600; overflow: elide;
+                                animate color { duration: 150ms; } }
+                            Text { text: root.track-artist != "" ? root.track-artist : root.track-id == "" ? "Scegli qualcosa da ascoltare" : ""; color: Theme.muted; font-size: 12px; overflow: elide; }
                         }
-                        now-touch := TouchArea { mouse-cursor: pointer; clicked => { root.np-visible = !root.np-visible; } }
                     }
-                    Action { glyph: G.heart; heart: true; filled: root.track-liked; width: 34px; height: 34px; icon-size: 17px; y: (parent.height - self.height) / 2; clicked => { root.like-current(); } }
+                    now-touch := TouchArea { mouse-cursor: pointer; clicked => { root.np-visible = !root.np-visible; } }
                 }
-                VerticalLayout { horizontal-stretch: 1; alignment: center; spacing: 4px;
-                    HorizontalLayout { alignment: center; spacing: 10px; height: 44px;
-                        Action { glyph: G.shuffle; width: 36px; selected: root.shuffle; icon-size: 17px; y: (parent.height - self.height) / 2;
-                            clicked => { root.shuffle = !root.shuffle; root.set-shuffle(root.shuffle); } }
-                        Action { glyph: G.prev; width: 36px; icon-size: 19px; y: (parent.height - self.height) / 2; clicked => { root.previous(); } }
-                        PlayButton { playing: root.playing; y: (parent.height - self.height) / 2; clicked => { root.toggle(); } }
-                        Action { glyph: G.next; width: 36px; icon-size: 19px; y: (parent.height - self.height) / 2; clicked => { root.next(); } }
-                        Action { glyph: root.repeat == 2 ? G.repeat-one : G.repeat; width: 36px; selected: root.repeat > 0; icon-size: 17px; y: (parent.height - self.height) / 2;
-                            clicked => { root.repeat = mod(root.repeat + 1, 3); root.set-repeat(root.repeat); } }
-                    }
-                    HorizontalLayout { spacing: 10px; height: 24px;
-                        Text { text: progress.dragging ? root.clock(progress.drag) : root.elapsed; color: Theme.muted; font-size: 11px; width: 40px; vertical-alignment: center; horizontal-alignment: right; }
-                        progress := AmberSlider { horizontal-stretch: 1; min-width: 200px; track-height: 5px; handle-size: 14px; minimum: 0; maximum: max(1, root.duration); value: root.position; released(v) => { root.position = v; root.seek(v); } }
-                        Text { text: root.length; color: Theme.muted; font-size: 11px; width: 40px; vertical-alignment: center; }
-                    }
+                if root.track-id != "": Action { glyph: G.heart; heart: true; filled: root.track-liked; width: 32px; height: 32px; icon-size: 17px; y: (parent.height - self.height) / 2;
+                    label: root.track-liked ? "Togli il mi piace" : "Mi piace"; clicked => { root.like-current(); } }
+            }
+            // Trasporto e barra del tempo, con i tempi agli estremi.
+            VerticalLayout { horizontal-stretch: 1; alignment: center; spacing: 0px;
+                HorizontalLayout { alignment: center; spacing: 6px; height: 40px;
+                    ModeButton { glyph: G.shuffle; on: root.shuffle; label: "Riproduzione casuale"; y: (parent.height - self.height) / 2;
+                        clicked => { root.shuffle = !root.shuffle; root.set-shuffle(root.shuffle); } }
+                    Action { glyph: G.prev; width: 34px; height: 34px; icon-size: 18px; label: "Precedente"; y: (parent.height - self.height) / 2; clicked => { root.previous(); } }
+                    PlayButton { size: 38px; playing: root.playing; y: (parent.height - self.height) / 2; clicked => { root.toggle(); } }
+                    Action { glyph: G.next; width: 34px; height: 34px; icon-size: 18px; label: "Successivo"; y: (parent.height - self.height) / 2; clicked => { root.next(); } }
+                    ModeButton { glyph: root.repeat == 2 ? G.repeat-one : G.repeat; on: root.repeat > 0; y: (parent.height - self.height) / 2;
+                        label: root.repeat == 0 ? "Ripeti tutto" : root.repeat == 1 ? "Ripeti il brano" : "Non ripetere";
+                        clicked => { root.repeat = mod(root.repeat + 1, 3); root.set-repeat(root.repeat); } }
                 }
-                HorizontalLayout { width: 244px; spacing: 6px; alignment: end;
-                    Action { glyph: root.volume <= 0 ? G.mute : root.volume < 50 ? G.volume-low : G.volume; width: 34px; icon-size: 17px; y: (parent.height - self.height) / 2;
-                        label: root.volume <= 0 ? "Riattiva audio" : "Disattiva audio";
-                        clicked => {
-                            if root.volume > 0 { root.volume-before-mute = root.volume; root.volume = 0; } else { root.volume = max(5, root.volume-before-mute); }
-                            root.change-volume(root.volume);
-                        } }
-                    AmberSlider { width: 80px; y: (parent.height - self.height) / 2; value: root.volume; minimum: 0; maximum: 100;
-                        changed(v) => { root.volume = v; root.change-volume(v); } }
-                    // Commenti del brano: solo con un brano in ascolto e la funzione attiva.
-                    if root.comments-enabled && root.track-id != "": Action { glyph: G.comment; width: 34px; icon-size: 17px; y: (parent.height - self.height) / 2;
-                        selected: root.comments-showing; label: root.comments-showing ? "Chiudi i commenti" : "Commenti del brano";
-                        clicked => { root.toggle-comments(); } }
-                    Action { glyph: G.queue; width: 34px; selected: root.show-right && !(root.right-tab == 2 && root.comments-enabled); icon-size: 17px; y: (parent.height - self.height) / 2;
-                        label: "Coda";
-                        clicked => {
-                            if root.show-right && root.right-tab == 2 && root.comments-enabled { root.right-tab = 0; }
-                            else { root.queue-visible = !root.queue-visible; }
-                        } }
-                    Action { glyph: root.np-visible ? G.down : G.up; width: 34px; selected: root.np-visible; icon-size: 17px; y: (parent.height - self.height) / 2;
-                        label: root.np-visible ? "Chiudi In riproduzione" : "Apri In riproduzione";
-                        clicked => { root.np-visible = !root.np-visible; } }
+                HorizontalLayout { spacing: 10px; height: 20px;
+                    Text { text: progress.dragging ? root.clock(progress.drag) : root.elapsed; color: Theme.faint; font-size: 11px; width: 38px; vertical-alignment: center; horizontal-alignment: right; }
+                    progress := AmberSlider { horizontal-stretch: 1; min-width: 120px; height: 20px; track-height: 4px; handle-size: 12px; minimum: 0; maximum: max(1, root.duration); value: root.position;
+                        released(v) => { root.position = v; root.seek(v); } }
+                    Text { text: root.length; color: Theme.faint; font-size: 11px; width: 38px; vertical-alignment: center; }
                 }
             }
+            // Il suono, poi le viste in un pozzetto.
+            HorizontalLayout { width: root.side-col; spacing: 6px; alignment: end;
+                if volume-bar.hovered || volume-bar.dragging: Text { text: round(volume-bar.dragging ? volume-bar.drag : root.volume) + "%"; color: Theme.muted; font-size: 11px; width: 32px;
+                    horizontal-alignment: right; vertical-alignment: center; }
+                Action { glyph: root.volume <= 0 ? G.mute : root.volume < 50 ? G.volume-low : G.volume; width: 32px; height: 32px; icon-size: 17px; y: (parent.height - self.height) / 2;
+                    label: root.volume <= 0 ? "Riattiva audio" : "Disattiva audio";
+                    clicked => {
+                        if root.volume > 0 { root.volume-before-mute = root.volume; root.volume = 0; } else { root.volume = max(5, root.volume-before-mute); }
+                        root.change-volume(root.volume);
+                    } }
+                volume-bar := AmberSlider { width: root.card-w >= 760px ? 84px : 0px; visible: root.card-w >= 760px; y: (parent.height - self.height) / 2; value: root.volume; minimum: 0; maximum: 100;
+                    changed(v) => { root.volume = v; root.change-volume(v); } }
+                Rectangle { width: 6px; }
+                Rectangle { y: (parent.height - self.height) / 2; height: 36px; width: well.preferred-width; border-radius: 12px; background: Theme.well;
+                    well := HorizontalLayout { padding: 3px; spacing: 2px;
+                        // Commenti del brano: solo con un brano in ascolto e la funzione attiva.
+                        if root.comments-enabled && root.track-id != "": ViewChip { glyph: G.comment; on: root.comments-showing;
+                            label: root.comments-showing ? "Chiudi i commenti" : "Commenti del brano"; clicked => { root.toggle-comments(); } }
+                        ViewChip { glyph: G.queue; on: root.show-right && !(root.right-tab == 2 && root.comments-enabled); label: "Coda";
+                            clicked => {
+                                if root.show-right && root.right-tab == 2 && root.comments-enabled { root.right-tab = 0; }
+                                else { root.queue-visible = !root.queue-visible; }
+                            } }
+                        ViewChip { glyph: root.np-visible ? G.down : G.up; on: root.np-visible; label: root.np-visible ? "Chiudi In riproduzione" : "Apri In riproduzione";
+                            clicked => { root.np-visible = !root.np-visible; } }
+                    }
+                }
+            }
+        }
     }
 
     // Suggerimenti sotto il campo di ricerca (come SearchSuggest.svelte di Limusic).

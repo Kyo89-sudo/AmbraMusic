@@ -10,15 +10,15 @@ La Home propone contenuti a scaffali. Le pagine di album e playlist includono un
 
 ## Riproduzione e coda
 
-La barra inferiore raccoglie play/pausa, precedente e successivo, riproduzione casuale, ripeti, volume e avanzamento. Clicca o trascina sulla barra progresso per cambiare posizione nel brano.
+La scheda del player, in fondo alla finestra, raccoglie play/pausa, precedente e successivo, riproduzione casuale e ripeti (accesi in ambra, con un punto sotto), volume e avanzamento. Clicca o trascina sulla barra del tempo per cambiare posizione nel brano: il salto avviene quando rilasci. A destra, nel pozzetto delle viste, ci sono i commenti, la coda e la copertina grande.
 
-Apri il pannello della coda per vedere i brani in attesa, scegliere quale riprodurre o rimuovere un elemento. I comandi di aggiunta presenti negli elenchi consentono di accodare brani. Dalle Impostazioni puoi scegliere se continuare con brani simili al termine della coda.
+Apri il pannello della coda per vedere da dove suona, quanti brani restano, quanto durano e a che ora finiscono. I brani sono divisi in «Già ascoltati», «In riproduzione» e «A seguire»: clicca un brano per riprodurlo o la × per toglierlo. Sopra l’elenco ci sono riproduzione casuale, ripeti, «continua con brani simili» (∞) e il pulsante che toglie tutti i brani a seguire. I comandi di aggiunta presenti negli elenchi consentono di accodare brani.
 
 L’avvio di un brano singolo e quello di una playlist possono costruire la coda in modo diverso: il primo può usare la radio del brano, mentre album e playlist mantengono la propria sequenza.
 
 ## Raccolta e preferiti
 
-Con un account collegato, la barra laterale mostra le playlist disponibili e consente di accedere alla raccolta e ai brani piaciuti. Il cuore rappresenta la valutazione del brano quando l’operazione è disponibile per l’account.
+Con un account collegato, la barra laterale mostra le playlist sotto «La tua libreria»: la lente cerca una playlist per nome (Invio apre la prima trovata), il pulsante accanto le mette in ordine alfabetico. La playlist da cui suona la coda ha il nome in ambra. Con il pulsante in cima, o da **Impostazioni → Aspetto → Barra laterale ridotta**, la barra si riduce a icone e copertine; con la finestra stretta lo fa da sola. Il cuore rappresenta la valutazione del brano quando l’operazione è disponibile per l’account.
 
 Senza account, il cuore gestisce i preferiti locali. Questi non equivalgono a una modifica della raccolta Google. La modifica e la creazione di playlist non sono incluse.
 
@@ -26,9 +26,9 @@ Senza account, il cuore gestisce i preferiti locali. Questi non equivalgono a un
 
 Passa dal tema chiaro a quello scuro con il comando sole/luna nella barra laterale oppure da **Impostazioni → Aspetto**. L’impostazione viene conservata tra gli avvii.
 
-Clicca sulla copertina o sulle informazioni del brano nel player per aprire **In riproduzione**. La vista mostra una copertina grande e uno sfondo armonizzato al suo colore. Quando manca un’immagine, AmbraMusic usa una copertina generata con un colore stabile per l’elemento.
+Clicca sulla copertina o sul titolo del brano nella scheda del player per aprire **In riproduzione**. La vista mostra una copertina grande e uno sfondo armonizzato al suo colore. Quando manca un’immagine, AmbraMusic usa una copertina generata con un colore stabile per l’elemento.
 
-Dalla 0.5.6 la barra inferiore ha un’area riservata, indipendente dall’altezza minima dei contenuti della pagina. La finestra iniziale si adatta all’area utilizzabile del monitor su Windows, considerando taskbar e scala DPI. Questo adattamento non sostituisce una prova su ogni configurazione di schermo.
+La scheda del player ha uno spazio riservato in fondo alla finestra, indipendente dall’altezza minima dei contenuti della pagina. La finestra iniziale si adatta all’area utilizzabile del monitor su Windows, considerando taskbar e scala DPI. Questo adattamento non sostituisce una prova su ogni configurazione di schermo.
 
 ## Account e sessione
 
@@ -42,7 +42,7 @@ Gli account con più canali usano il canale predefinito: non è presente un sele
 
 ## Commenti
 
-Con un brano in ascolto, premi il pulsante **Commenti** (il fumetto accanto alla coda, nella barra del player) oppure scegli la scheda **Commenti** nel pannello laterale per leggere la discussione del brano corrente. Premendo di nuovo il pulsante il pannello torna com’era. Sono disponibili ordinamento, risposte espandibili e interazioni quando consentite dall’account e dal servizio.
+Con un brano in ascolto, premi il pulsante **Commenti** (il fumetto nel pozzetto delle viste della scheda del player) oppure scegli la scheda **Commenti** nel pannello laterale per leggere la discussione del brano corrente. Premendo di nuovo il pulsante il pannello torna com’era. Sono disponibili ordinamento, risposte espandibili e interazioni quando consentite dall’account e dal servizio.
 
 Puoi disattivare la funzione da **Impostazioni → Generale → Commenti dei brani**. I commenti vengono richiesti solo mentre la scheda è visibile; se la pubblicazione non riesce, il testo scritto resta nel campo; i token restano nel motore e sono associati all’account che li ha ottenuti.
 

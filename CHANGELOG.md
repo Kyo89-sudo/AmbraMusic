@@ -1,8 +1,30 @@
 # Changelog
 
-Le versioni seguono il formato `x.y.z`. La serie 0.x è in sviluppo; le patch 0.5.1–0.5.11 raccolgono interventi progressivi su interfaccia e manutenzione. Il registro non implica che ogni patch sia stata distribuita come release GitHub separata.
+Le versioni seguono il formato `x.y.z`. La serie 0.x è in sviluppo; le patch 0.5.1–0.5.11 e la 0.6.0 raccolgono interventi progressivi su interfaccia e manutenzione. Il registro non implica che ogni patch sia stata distribuita come release GitHub separata.
 
 I controlli eseguiti sono descritti in [VERIFICA.md](VERIFICA.md). Le [note di lavoro dettagliate](docs/CHANGELOG-DETTAGLIATO.md) conservano lo storico originale.
+
+## [0.6.0] — 2026-12-28
+
+Nuova interfaccia per barra laterale, player, coda e Impostazioni, sul modello di Limusic 2.0, e colori rinfrescati.
+
+### Interfaccia
+
+- Colori nuovi: neutri caldi che accompagnano l’ambra dell’icona, più profondi nel tema scuro e color avorio in quello chiaro.
+- Barra laterale: menu, poi «La tua libreria» con ricerca per nome e ordine alfabetico. La playlist da cui suona la coda ha il nome in ambra e l’icona dell’audio.
+- La barra laterale si riduce a una colonna di icone e copertine: dal pulsante in cima, dalle Impostazioni, o da sola con la finestra stretta.
+- Il player è una scheda sospesa sopra il fondo della pagina. I comandi sono raggruppati: modi (casuale, ripeti) con il punto quando accesi, trasporto e barra del tempo al centro, volume con la percentuale mentre lo regoli, viste (commenti, coda, copertina grande) in un pozzetto.
+- Coda: in cima la fonte, il numero di brani, la durata e l’ora di fine. Sotto, casuale, ripeti, «continua con brani simili» e un pulsante per togliere i brani a seguire. Le sezioni sono «Già ascoltati», «In riproduzione» e «A seguire», con le durate.
+- Impostazioni: una colonna di schede a sinistra con la versione in fondo e, a destra, sezioni con il titolo sopra una scheda di righe.
+- Icone Lucide aggiornate alla 1.96, con i glifi nuovi della 0.6.
+
+### Motore YouTube
+
+- `vendor/innertube` aggiornato a Limusic 2.0.1, con la nuova versione del client VISIONOS per l’audio, la Home dopo l’ultimo cambio di nomi di YouTube e la ricerca per album, artisti e playlist.
+
+### Accesso
+
+- Su Windows la sessione non si perde più dopo un paio d’ore. Ricevuta la sessione, la finestra di Google si chiudeva subito e WebView2 non faceva in tempo a salvare i cookie nel suo profilo. Così il rinnovo automatico non trovava nulla da rinnovare e chiedeva un nuovo accesso. Ora la finestra si nasconde e resta aperta altri 35 secondi, e l’app legge la sessione appena arriva.
 
 ## [0.5.11] — 2026-12-16
 

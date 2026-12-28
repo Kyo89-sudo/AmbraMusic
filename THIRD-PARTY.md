@@ -4,7 +4,7 @@
 
 - Progetto: https://github.com/SimoHypers/limusic
 - Autore originale: SimoHypers e contributori.
-- Commit di riferimento per `vendor/innertube`: `c79da0b19d3f4bc430ce99f0df3e8bc067744cf2` (1.6.0-rc.2, 8 dicembre 2026), copiato senza modifiche.
+- Commit di riferimento per `vendor/innertube`: `ca6876ebaef3c4611cebea8529c10537bd97e6fe` (2.0.1, 27 dicembre 2026), copiato senza modifiche.
 - Commit di riferimento per `src/discord.rs` e `src/audioproxy.rs`: `9fb803b651f49f9a0ee6df25915dd02514fd624e`.
 - Licenza dichiarata dal workspace: GPL-3.0-or-later; testo originale in LICENSE.
 - Copie ancora presenti: `vendor/innertube`, `src/discord.rs`, `src/audioproxy.rs`.
@@ -21,7 +21,7 @@ GUI `ui/app.slint`, coordinamento `src/backend.rs`, bootstrap `src/main.rs`, sce
 - libmpv/mpv: https://mpv.io — licenze del relativo pacchetto; lo script scarica il pacchetto fissato dall'upstream, non incluso nello ZIP sorgente.
 - RustyPipe, Tokio, reqwest, discord-rich-presence, image e altre dipendenze Rust: versioni esatte e relative fonti in Cargo.lock. I metadati di licenza sono consultabili con `cargo metadata`.
 - wry e tao (Tauri Programme, MIT/Apache-2.0): finestra di accesso WebView2, solo Windows.
-- Icone Lucide 1.61 (ISC, https://lucide.dev): sottoinsieme in `assets/fonts/lucide-subset.ttf`, licenza in `assets/fonts/LUCIDE-LICENSE.txt`.
+- Icone Lucide 1.96 (ISC, https://lucide.dev): sottoinsieme in `assets/fonts/lucide-subset.ttf`, licenza in `assets/fonts/LUCIDE-LICENSE.txt`.
 - Il comportamento di coda, radio, ricerca e tray segue quello di Limusic (GPL-3.0), reimplementato in `src/backend.rs`, `src/pages.rs` e `ui/app.slint`; i testi dell'interfaccia sono propri.
 - L'icona AmbraMusic (A con nota) è disegnata apposta per questo progetto: sorgente in `assets/icon-source.svg`. I parametri della presenza Discord sono definiti in `src/discord.rs`; il logo AmbraMusic punta all’asset del repository.
 

@@ -50,6 +50,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ui.set_playlists_right(settings.playlists_right);
     ui.set_open_player(settings.open_player);
     ui.set_autoplay(settings.autoplay);
+    ui.set_sidebar_folded(settings.sidebar_folded);
     ui.set_comments_enabled(settings.comments);
     ui.set_google_login_available(login::SUPPORTED && !demo);
     let session_saved = session::Store::new(&data).exists();
@@ -104,6 +105,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     bind0!(on_cancel_login, Command::CancelLogin);
     bind0!(on_back, Command::Back);
     bind0!(on_clear_cache, Command::ClearCache);
+    bind0!(on_clear_upcoming, Command::ClearUpcoming);
+    {
+        let weak = ui.as_weak();
+        ui.on_library_view(move |_, _| {
+            if let Some(ui) = weak.upgrade() {
+                show_library(&ui);
+            }
+        });
+    }
     bind0!(on_comments_open, Command::CommentsOpen);
     bind0!(on_comments_more, Command::CommentsMore);
     bind1!(on_panel_tab, |t| Command::PanelTab(t));
@@ -287,7 +297,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     Update::CanBack(on) => ui.set_can_go_back(on),
                     Update::Library(list, loaded) => {
-                        ui.set_library(rows(list, false));
+                        LIBRARY.with(|l| *l.borrow_mut() = list);
+                        show_library(&ui);
                         ui.set_library_loaded(loaded);
                     }
                     Update::Suggestions(queries, items) => {
@@ -300,6 +311,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         ui.set_queue_index(i);
                     }
                     Update::QueueSource(s) => ui.set_queue_source(s.into()),
+                    Update::QueueLeft(s) => ui.set_queue_left(s.into()),
                     Update::OpenPlayer => ui.set_np_visible(true),
                     Update::Shuffle(on) => ui.set_shuffle(on),
                     Update::Comments(c) => {
@@ -469,6 +481,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
     if args.iter().any(|a| a == "--account-preview") {
         ui.set_account_visible(true);
+        ui.set_signed_in(true);
+        ui.set_account("Ascoltatore".into());
+        ui.set_account_initial("A".into());
     }
     if let Some(path) = args
         .iter()
@@ -573,10 +588,57 @@ fn update_comments(ui: &AppWindow, items: Vec<CommentItem>, reset: bool) {
     }
 }
 
+thread_local! {
+    /// Le playlist dell'account, intere: la barra laterale ne mostra una vista filtrata o ordinata.
+    static LIBRARY: std::cell::RefCell<Vec<pages::Entry>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// La libreria nella barra laterale con il filtro e l'ordine scelti, e per ogni riga la sua
+/// posizione nella libreria intera (che è quella che il backend apre).
+fn show_library(ui: &AppWindow) {
+    let filter = ui.get_library_filter().to_lowercase();
+    let az = ui.get_library_az();
+    let (index, list) = LIBRARY.with(|l| library_view(&l.borrow(), filter.trim(), az));
+    let index: Vec<i32> = index.into_iter().map(|i| i as i32).collect();
+    ui.set_library_index(Rc::new(VecModel::from(index)).into());
+    ui.set_library(rows(list, false));
+}
+
+fn library_view(all: &[pages::Entry], filter: &str, az: bool) -> (Vec<usize>, Vec<pages::Entry>) {
+    let mut picked: Vec<(usize, &pages::Entry)> = all
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| filter.is_empty() || e.title.to_lowercase().contains(filter))
+        .collect();
+    if az {
+        picked.sort_by_cached_key(|(_, e)| e.title.to_lowercase());
+    }
+    picked.into_iter().map(|(i, e)| (i, e.clone())).unzip()
+}
+
 /// Iniziale maiuscola del nome dell'account, per l'avatar senza foto.
 fn account_initial(name: &str) -> String {
     name.chars()
         .next()
         .map(|c| c.to_uppercase().collect())
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_library_view_keeps_each_row_s_place() {
+        let e = |t: &str| pages::Entry {
+            title: t.into(),
+            ..Default::default()
+        };
+        let all = [e("Zeta"), e("alfa"), e("Beta mix"), e("Mix notturno")];
+        let (i, l) = library_view(&all, "mix", false);
+        assert_eq!(i, [2, 3]);
+        assert_eq!(l[0].title, "Beta mix");
+        let (i, _) = library_view(&all, "", true);
+        assert_eq!(i, [1, 2, 3, 0]);
+    }
 }
