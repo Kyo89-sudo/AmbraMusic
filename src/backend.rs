@@ -42,6 +42,8 @@ pub struct Settings {
     pub autoplay: bool,
     /// Scheda "Commenti" nel pannello di destra.
     pub comments: bool,
+    /// Barra laterale ridotta a icone.
+    pub sidebar_folded: bool,
     /// Nome dell'account collegato, mostrato subito all'avvio mentre l'accesso salvato si
     /// verifica in rete. Solo il nome visualizzato: i cookie restano in `session.dat`.
     pub account_name: Option<String>,
@@ -58,6 +60,7 @@ impl Default for Settings {
             open_player: false,
             autoplay: true,
             comments: true,
+            sidebar_folded: false,
             account_name: None,
             favorites: vec![],
         }
@@ -120,6 +123,8 @@ pub enum Origin {
 }
 
 pub enum Command {
+    /// Toglie dalla coda i brani dopo quello in ascolto.
+    ClearUpcoming,
     Go(i32),
     Search(String),
     /// Filtro della pagina Cerca: "all", "songs", "videos", "albums", "artists", "playlists".
@@ -214,6 +219,8 @@ pub enum Update {
     Queue(Vec<Entry>, i32),
     /// Intestazione della coda ("<titolo> Radio", nome della playlist…).
     QueueSource(String),
+    /// Riepilogo della coda sotto la sua fonte: brani, durata, ora di fine.
+    QueueLeft(String),
     /// Playlist dell'account; `false` = non ancora caricate.
     Library(Vec<Entry>, bool),
     Suggestions(Vec<String>, Vec<Entry>),
@@ -281,7 +288,8 @@ pub fn start(
     let to_backend = sender.clone();
     let worker = std::thread::spawn(move || {
         let runtime = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
+            // Due bastavano per la rete, ma qui passa anche l'audio: un po' di margine.
+            .worker_threads(4)
             .enable_all()
             .build()
             .unwrap();
@@ -513,6 +521,13 @@ impl Engine {
             })
             .collect();
         self.send(Update::Queue(list, self.current.map_or(-1, |i| i as i32)));
+        self.send(Update::QueueLeft(queue::summary(
+            &self.queue,
+            self.current,
+            self.position,
+            self.loaded,
+            crate::desktop::local_time(),
+        )));
         if fetch && !missing.is_empty() && !self.demo {
             let data = self.data.clone();
             let tx = self.cmd.clone();
@@ -549,6 +564,28 @@ impl Engine {
             items: rows.iter().take(4).cloned().collect(),
         }];
         self.queue = rows.iter().take(3).filter_map(|r| r.song.clone()).collect();
+        // Anteprima con account (solo per le schermate): libreria e coda che suona da una playlist.
+        if std::env::args().any(|a| a == "--account-preview") {
+            self.current = Some(1);
+            self.send(Update::QueueSource("Pomeriggio acustico".into()));
+            let list = [
+                "Pomeriggio acustico",
+                "Mix notturno",
+                "Brani che ti piacciono",
+                "Focus 2026",
+            ]
+            .iter()
+            .enumerate()
+            .map(|(i, t)| Entry {
+                id: format!("demo-pl-{i}"),
+                kind: "playlist".into(),
+                title: (*t).into(),
+                subtitle: format!("{} brani", 12 + i * 9),
+                ..Default::default()
+            })
+            .collect();
+            self.send(Update::Library(list, true));
+        }
         self.queue_update();
         let page = Page {
             view: pages::VIEW_HOME,
@@ -1288,6 +1325,26 @@ impl Engine {
         }
         self.queue_update();
     }
+    /// Toglie i brani dopo quello in ascolto (e il resto della playlist da caricare).
+    fn clear_upcoming(&mut self) {
+        let Some(cur) = self.current else {
+            return;
+        };
+        let kept: HashSet<String> = self.queue[..=cur.min(self.queue.len().saturating_sub(1))]
+            .iter()
+            .map(|s| s.video_id.clone())
+            .collect();
+        self.queue.truncate(cur + 1);
+        if let Some(orig) = self.unshuffled.as_mut() {
+            orig.retain(|s| kept.contains(&s.video_id));
+        }
+        self.queue_more = None;
+        if let Some(t) = self.more_task.take() {
+            t.abort();
+        }
+        self.queue_update();
+        self.status("Tolti i brani a seguire.", false);
+    }
     fn enqueue(&mut self, song: SongItem) {
         // Anche nell'ordine originale: spegnendo la casuale il brano aggiunto non deve sparire.
         if let Some(orig) = self.unshuffled.as_mut() {
@@ -1519,6 +1576,13 @@ impl Engine {
             }
             PlayerEvent::Playing(on) => {
                 self.send(Update::Playing(on));
+                self.send(Update::QueueLeft(queue::summary(
+                    &self.queue,
+                    self.current,
+                    self.position,
+                    on,
+                    crate::desktop::local_time(),
+                )));
                 if let Some(d) = &self.discord {
                     d.set_playing(on);
                 }
@@ -1633,7 +1697,11 @@ impl Engine {
             "close_to_tray" => self.settings.close_to_tray = on,
             "playlists_right" => self.settings.playlists_right = on,
             "open_player" => self.settings.open_player = on,
-            "autoplay" => self.settings.autoplay = on,
+            "autoplay" => {
+                self.settings.autoplay = on;
+                self.send_queue(false);
+            }
+            "sidebar_folded" => self.settings.sidebar_folded = on,
             "comments" => {
                 self.settings.comments = on;
                 if !on {
@@ -2052,6 +2120,7 @@ impl Engine {
                         Command::RadioReady(context, gen, then_play, r) => self.radio_ready(context, gen, then_play, r),
                         Command::PlayQueue(i) => self.play(i),
                         Command::Remove(i) => self.remove(i),
+                        Command::ClearUpcoming => self.clear_upcoming(),
                         Command::Skip(delta) => self.skip(delta),
                         Command::Toggle => self.toggle(),
                         Command::Seek(s) => self.seek(s),
@@ -2610,26 +2679,22 @@ async fn covers_for(
                     return Some((url, (big, small)));
                 }
                 // Un file illeggibile (scrittura interrotta) si riscarica.
-                let img = if let Ok(img) = image::open(&big) {
-                    img
-                } else {
+                let saved = big.clone();
+                let cached = blocking(move || image::open(&saved).ok()).await.flatten();
+                let mut fresh = None;
+                if cached.is_none() {
                     // Prima la versione grande chiesta al server, poi l'URL originale.
-                    let mut got = None;
                     for candidate in crate::art::list_candidates(&url, 320) {
                         if let Some(img) = download_image(&candidate).await {
-                            got = Some(img);
+                            fresh = Some(img);
                             break;
                         }
                     }
-                    let img = got?;
-                    // Le miniature video sono 16:9: ritaglio centrale quadrato come le copertine.
-                    let side = img.width().min(img.height()).clamp(1, 240);
-                    let img = img.resize_to_fill(side, side, image::imageops::FilterType::Lanczos3);
-                    save_image(&img, &big, image::ImageFormat::Png)?;
-                    img
-                };
-                let tiny = img.resize_to_fill(96, 96, image::imageops::FilterType::Lanczos3);
-                save_image(&tiny, &small, image::ImageFormat::Png)?;
+                }
+                let (b, s) = (big.clone(), small.clone());
+                blocking(move || shrink_cover(cached, fresh, &b, &s))
+                    .await
+                    .flatten()?;
                 Some((url, (big, small)))
             }
         })
@@ -2655,6 +2720,35 @@ async fn covers_for(
         }
     }
     results
+}
+
+/// Lavoro pesante (immagini, disco) fuori dai thread di tokio. Quei thread portano anche l'audio
+/// al player tramite il proxy: occupati a ridimensionare copertine, lasciavano mpv senza dati e
+/// l'audio andava a scatti.
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+    tokio::task::spawn_blocking(f).await.ok()
+}
+
+/// Le due copertine di una miniatura: 240 px (quella già salvata, o la nuova ritagliata al centro,
+/// perché le miniature video sono 16:9) e 96 px. Da chiamare con [`blocking`].
+fn shrink_cover(
+    cached: Option<image::DynamicImage>,
+    fresh: Option<image::DynamicImage>,
+    big: &std::path::Path,
+    small: &std::path::Path,
+) -> Option<()> {
+    let img = match cached {
+        Some(img) => img,
+        None => {
+            let img = fresh?;
+            let side = img.width().min(img.height()).clamp(1, 240);
+            let img = img.resize_to_fill(side, side, image::imageops::FilterType::Lanczos3);
+            save_image(&img, big, image::ImageFormat::Png)?;
+            img
+        }
+    };
+    let tiny = img.resize_to_fill(96, 96, image::imageops::FilterType::Lanczos3);
+    save_image(&tiny, small, image::ImageFormat::Png)
 }
 
 /// Salva un'immagine senza che un altro la possa leggere a metà: file provvisorio, poi scambio.
@@ -2706,7 +2800,9 @@ async fn download_image(url: &str) -> Option<image::DynamicImage> {
         }
         bytes.extend_from_slice(&chunk);
     }
-    let img = image::load_from_memory(&bytes).ok()?;
+    let img = blocking(move || image::load_from_memory(&bytes).ok())
+        .await
+        .flatten()?;
     // i.ytimg risponde a una dimensione mancante con un grigio 120x90.
     (!crate::art::is_missing_placeholder(img.width(), img.height())).then_some(img)
 }
@@ -2720,9 +2816,15 @@ async fn fetch_avatar(url: &str, data: &std::path::Path) -> Option<PathBuf> {
             break;
         }
     }
-    let img = img?.resize_to_fill(96, 96, image::imageops::FilterType::Lanczos3);
+    let img = img?;
     let path = data.join("avatar.png");
-    save_image(&img, &path, image::ImageFormat::Png)?;
+    let target = path.clone();
+    blocking(move || {
+        let img = img.resize_to_fill(96, 96, image::imageops::FilterType::Lanczos3);
+        save_image(&img, &target, image::ImageFormat::Png)
+    })
+    .await
+    .flatten()?;
     Some(path)
 }
 
@@ -2831,20 +2933,24 @@ async fn fetch_art(url: &str, data: &std::path::Path) -> Option<(PathBuf, [u8; 3
         if too_big {
             continue;
         }
-        let Ok(img) = image::load_from_memory(&bytes) else {
+        let target = path.clone();
+        let tint = blocking(move || {
+            let img = image::load_from_memory(&bytes).ok()?;
+            if crate::art::is_missing_placeholder(img.width(), img.height()) {
+                return None;
+            }
+            // Le miniature video sono 16:9: si ritaglia il centro, come `object-cover` in Limusic.
+            let side = img.width().min(img.height()).clamp(1, 720);
+            let square = img.resize_to_fill(side, side, image::imageops::FilterType::Lanczos3);
+            let tint = colour(&square);
+            let square = image::DynamicImage::ImageRgb8(square.to_rgb8());
+            save_image(&square, &target, image::ImageFormat::Jpeg).map(|_| tint)
+        })
+        .await
+        .flatten();
+        let Some(tint) = tint else {
             continue;
         };
-        if crate::art::is_missing_placeholder(img.width(), img.height()) {
-            continue;
-        }
-        // Le miniature video sono 16:9: si ritaglia il centro, come `object-cover` in Limusic.
-        let side = img.width().min(img.height()).clamp(1, 720);
-        let square = img.resize_to_fill(side, side, image::imageops::FilterType::Lanczos3);
-        let tint = colour(&square);
-        let square = image::DynamicImage::ImageRgb8(square.to_rgb8());
-        if save_image(&square, &path, image::ImageFormat::Jpeg).is_none() {
-            continue;
-        }
         // Cache limitata: le copertine grandi più vecchie se ne vanno oltre le 120.
         if let Ok(entries) = std::fs::read_dir(&dir) {
             let mut files: Vec<_> = entries
@@ -3161,5 +3267,117 @@ mod tests {
         assert!(image::open(&path).is_ok());
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
         let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[cfg(test)]
+mod starvation {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    /// Server che risponde ai Range come googlevideo, con un file di 3 MB.
+    async fn upstream() -> String {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let a = l.local_addr().unwrap();
+        tokio::spawn(async move {
+            while let Ok((mut s, _)) = l.accept().await {
+                tokio::spawn(async move {
+                    let mut buf = vec![0u8; 4096];
+                    let n = s.read(&mut buf).await.unwrap_or(0);
+                    let req = String::from_utf8_lossy(&buf[..n]).to_lowercase();
+                    let total: u64 = 3_000_000;
+                    let (a, b) = req
+                        .split("range: bytes=")
+                        .nth(1)
+                        .and_then(|r| {
+                            let r = r.split("\r\n").next()?;
+                            let mut p = r.split('-');
+                            Some((
+                                p.next()?.parse::<u64>().ok()?,
+                                p.next()?.parse::<u64>().ok().unwrap_or(total - 1),
+                            ))
+                        })
+                        .unwrap_or((0, total - 1));
+                    let len = b - a + 1;
+                    let head = format!("HTTP/1.1 206 Partial Content\r\nContent-Length: {len}\r\nContent-Range: bytes {a}-{b}/{total}\r\nContent-Type: audio/webm\r\nConnection: close\r\n\r\n");
+                    let _ = s.write_all(head.as_bytes()).await;
+                    let chunk = vec![0u8; 16384];
+                    let mut left = len;
+                    while left > 0 {
+                        let k = left.min(16384) as usize;
+                        if s.write_all(&chunk[..k]).await.is_err() {
+                            return;
+                        }
+                        left -= k as u64;
+                        // ~1 MB/s: come una rete lenta, lettura continua.
+                        tokio::time::sleep(Duration::from_millis(16)).await;
+                    }
+                });
+            }
+        });
+        format!("http://{a}/videoplayback")
+    }
+
+    /// Misura, non controllo: dipende dalla CPU. `cargo test --release starvation -- --ignored
+    /// --nocapture`, e con `SENZA_COPERTINE=1` il riferimento.
+    #[test]
+    #[ignore]
+    fn proxy_gap_while_covers_are_processed() {
+        // Due thread, come prima della correzione: il caso peggiore.
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            crate::audioproxy::start();
+            let up = upstream().await;
+            let url = crate::audioproxy::register(&up, &HashMap::new()).unwrap();
+            // Il lavoro delle copertine di una pagina, come lo fa covers_for: 24 immagini, 8 alla volta.
+            let dir = std::env::temp_dir().join(format!("ambra-cov-{:x}", rand::random::<u64>()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let work = dir.clone();
+            tokio::spawn(async move {
+                use futures_util::{stream, StreamExt};
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                let n = if std::env::var_os("SENZA_COPERTINE").is_some() {
+                    0
+                } else {
+                    24
+                };
+                stream::iter(0..n)
+                    .map(|i| {
+                        let (b, s) = (
+                            work.join(format!("{i}.png")),
+                            work.join(format!("{i}-s.png")),
+                        );
+                        async move {
+                            let img = image::DynamicImage::new_rgb8(1280, 720);
+                            blocking(move || shrink_cover(None, Some(img), &b, &s)).await
+                        }
+                    })
+                    .buffer_unordered(8)
+                    .collect::<Vec<_>>()
+                    .await;
+            });
+            let mut r = crate::http::client().get(&url).send().await.unwrap();
+            let mut last = std::time::Instant::now();
+            let mut worst = Duration::ZERO;
+            let mut got = 0;
+            loop {
+                let Ok(Some(c)) = r.chunk().await else { break };
+                got += c.len();
+                worst = worst.max(last.elapsed());
+                last = std::time::Instant::now();
+                if got > 2_500_000 {
+                    break;
+                }
+            }
+            println!(
+                "PAUSA MASSIMA DEL FLUSSO: {} ms, {got} byte",
+                worst.as_millis()
+            );
+            let _ = std::fs::remove_dir_all(dir);
+        });
     }
 }

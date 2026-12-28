@@ -1,4 +1,19 @@
-# Verifica AmbraMusic 0.5.10
+# Verifica AmbraMusic 0.6.0
+
+## Interfaccia nuova — 0.6.0, 2026-12-28
+
+- `cargo test --workspace`: 349 test superati (84 app, 259 motore YouTube, 6 player), 1 misura esclusa.
+- Nuovi test: riepilogo della coda (durata e ora di fine, anche a cavallo della mezzanotte), vista filtrata e ordinata della libreria con la posizione di ogni riga, lettura della sessione dalla prima riga del processo di accesso.
+- Interfaccia nel renderer software, in modalità demo con anteprima dell’account: tema scuro e chiaro, Impostazioni (Account, Aspetto), barra ridotta attivata dalle Impostazioni, coda con brano in ascolto e playlist evidenziata nella libreria.
+- Non provati da qui: la finestra di accesso su Windows con la nuova attesa di 35 secondi (codice solo Windows, compilato dalla CI), il renderer OpenGL, la riproduzione dal vivo.
+
+## Audio a scatti — 0.5.11, 2026-12-16
+
+- Misura (`cargo test --release starvation -- --ignored --nocapture`): flusso del proxy audio da un server locale a 1 MB/s, con il lavoro delle copertine di una pagina (24 immagini 1280×720, 8 alla volta) su 2 thread tokio.
+  - Senza copertine: pausa massima 18 ms.
+  - 0.5.10, copertine sui thread tokio: 355–359 ms.
+  - 0.5.11, copertine con `spawn_blocking`: 20–29 ms.
+- `cargo test --workspace`: 320 test superati (1 misura esclusa).
 
 ## Motore aggiornato e correzioni — 0.5.10, 2026-12-10
 

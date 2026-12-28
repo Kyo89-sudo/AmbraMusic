@@ -2,13 +2,14 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue, SET_COOKIE};
 use serde::Serialize;
 use sha1::{Digest, Sha1};
-use tokio::sync::{watch, Notify};
+use tokio::sync::{watch, Mutex, Notify};
 
+use crate::ailist::{Ai, AiList};
 use crate::blocklist::BlockList;
 use crate::clients::YouTubeClient;
 use crate::models::context::Locale;
@@ -17,6 +18,7 @@ pub const BASE_URL: &str = "https://music.youtube.com/youtubei/v1/";
 pub const ORIGIN: &str = "https://music.youtube.com";
 pub const REFERER: &str = "https://music.youtube.com/";
 pub const SW_JS_DATA_URL: &str = "https://music.youtube.com/sw.js_data";
+const FRONT_PAGE_URL: &str = "https://music.youtube.com/";
 
 /// How long a rejected request waits for a heal it has no evidence is running.
 ///
@@ -133,6 +135,43 @@ pub fn cookie_sapisid(cookie: &str) -> Option<&str> {
     })
 }
 
+/// A sign-in window's cookie store as the `Cookie` header YouTube gets, from `(domain, name,
+/// value)` triples: the youtube.com cookies only, HttpOnly and secure ones included.
+///
+/// Domains are matched by hand rather than through the webview's own "cookies for this URL":
+/// WKWebView compares the cookie's domain to the host with `==`, so `.youtube.com` never matched
+/// music.youtube.com and macOS got an empty jar. Anything outside youtube.com is dropped, google.com
+/// included: a cookie for a domain we don't send to doesn't belong in the header. On a name
+/// collision the most specific domain wins, the way a browser resolves one.
+pub fn youtube_cookie_header<'a>(
+    cookies: impl IntoIterator<Item = (&'a str, &'a str, &'a str)>,
+) -> String {
+    let mut cookies: Vec<_> = cookies
+        .into_iter()
+        .map(|(domain, name, value)| (domain.trim_start_matches('.'), name, value))
+        .filter(|(domain, ..)| *domain == "youtube.com" || domain.ends_with(".youtube.com"))
+        .collect();
+    // Shortest domain first, so the most specific is inserted last and wins.
+    cookies.sort_by_key(|(domain, ..)| domain.len());
+    let mut jar = std::collections::BTreeMap::new();
+    for (_, name, value) in cookies {
+        jar.insert(name, value);
+    }
+    jar.into_iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join("; ")
+}
+
+/// Same cookies, whatever order they came out in. The stored header is rebuilt by two different
+/// paths (a sign-in window's export sorts, the transport's rotation merge appends), so comparing
+/// the strings would report a change on every launch.
+pub fn same_jar(a: &str, b: &str) -> bool {
+    let pairs = |s: &str| {
+        let mut v: Vec<String> = s.split(';').map(|kv| kv.trim().to_owned()).collect();
+        v.sort();
+        v
+    };
+    pairs(a) == pairs(b)
+}
+
 /// Apply `Set-Cookie` response values to a `Cookie` request header, returning the new header only
 /// when something actually changed. Existing names keep their position; new ones go on the end.
 ///
@@ -203,6 +242,8 @@ pub struct InnerTube {
     /// change reaches every clone. A `RwLock` rather than an atomic because it is a set, and the
     /// same reasoning as `session` applies: reads are quick and never held across an `.await`.
     blocked: Arc<RwLock<BlockList>>,
+    /// "Hide AI-generated music" (`ailist`). Empty, so off, until the app pushes one in.
+    ai: Arc<RwLock<AiList>>,
     /// Pinged whenever a signed-in request comes back rejected (401/403, or a 200 carrying the
     /// logged-out browse state). The app listens and re-mints the cookie; this crate stays pure,
     /// so it only raises the flag. `notify_one` stores a permit, so a single listener that is
@@ -224,6 +265,9 @@ pub struct InnerTube {
     cookie_changed: Arc<Notify>,
     /// Where `post` sends to: [`BASE_URL`], except in tests, which point it at a local server.
     base_url: String,
+    /// What [`InnerTube::music_offered`] last came to, and when. Held while it asks, so songs failing
+    /// together share one request.
+    offered: Arc<Mutex<Option<(Instant, Option<bool>)>>>,
 }
 
 impl InnerTube {
@@ -246,10 +290,12 @@ impl InnerTube {
             session: Arc::new(RwLock::new(session)),
             hide_videos: Arc::new(AtomicBool::new(false)),
             blocked: Arc::new(RwLock::new(BlockList::default())),
+            ai: Arc::new(RwLock::new(AiList::default())),
             session_rejected: Arc::new(Notify::new()),
             heal: Arc::new(watch::Sender::new(HealState::default())),
             cookie_changed: Arc::new(Notify::new()),
             base_url: BASE_URL.to_owned(),
+            offered: Arc::default(),
         })
     }
 
@@ -269,9 +315,10 @@ impl InnerTube {
         self.cookie_changed.clone()
     }
 
-    /// The session no longer authenticates. Both callers (transport 401/403 and the logged-out
-    /// browse payload) route through here so the healer hears about either one.
-    pub(crate) fn reject_session(&self) -> Error {
+    /// The session no longer authenticates. Every place that finds out (transport 401/403, the
+    /// logged-out browse payload, the app's keep-alive) routes through here so the healer hears
+    /// about it.
+    pub fn reject_session(&self) -> Error {
         self.session_rejected.notify_one();
         Error::SessionExpired
     }
@@ -326,6 +373,35 @@ impl InnerTube {
 
     pub(crate) fn blocked(&self) -> std::sync::RwLockReadGuard<'_, BlockList> {
         self.blocked.read().unwrap()
+    }
+
+    /// Replace the AI filter: the downloaded lists plus the user's own marks, or an empty list
+    /// when the setting is off.
+    pub fn set_ai(&self, list: AiList) {
+        *self.ai.write().unwrap() = list;
+    }
+
+    pub(crate) fn ai(&self) -> std::sync::RwLockReadGuard<'_, AiList> {
+        self.ai.read().unwrap()
+    }
+
+    /// The AI filter's verdict on a row, for the screens that badge or fold rows themselves
+    /// (search, playlists, the library) rather than losing them at the fetch.
+    pub fn ai_song(&self, s: &crate::SongItem) -> Ai {
+        self.ai().song(s)
+    }
+
+    pub fn ai_card(&self, c: &crate::BrowseItem) -> Ai {
+        self.ai().card(c)
+    }
+
+    pub fn ai_artist(&self, id: Option<&str>, name: &str) -> Ai {
+        self.ai().artist(id, name)
+    }
+
+    /// Entries in the downloaded lists and their newest build time.
+    pub fn ai_stats(&self) -> (usize, u64) {
+        self.ai().stats()
     }
 
     // --- session accessors (context/15) -----------------------------------------------------
@@ -658,6 +734,36 @@ impl InnerTube {
     pub async fn fetch_visitor_data(&self) -> Result<String, Error> {
         let text = self.http.get(SW_JS_DATA_URL).send().await?.error_for_status()?.text().await?;
         parse_visitor_data(&text)
+    }
+
+    /// Whether YouTube Music is offered where this connection comes out, for a caller that got an
+    /// empty or refused answer and wants to say why. Its front page sends visitors from a country
+    /// without it, or behind a VPN that ends in one, to `/coming-soon`. `None` when it did not
+    /// answer, or with an error. One request a minute at most, however many songs fail in a row.
+    pub async fn music_offered(&self, client: &YouTubeClient) -> Option<bool> {
+        self.offered_at(FRONT_PAGE_URL, client).await
+    }
+
+    async fn offered_at(&self, url: &str, client: &YouTubeClient) -> Option<bool> {
+        let mut last = self.offered.lock().await;
+        if let Some((at, offered)) = *last {
+            if at.elapsed() < Duration::from_secs(60) {
+                return offered;
+            }
+        }
+        // Without the account's cookies: the country decides, and a paid account may get past it.
+        let req = self.http.get(url).header("user-agent", &client.user_agent);
+        let offered = match req.timeout(Duration::from_secs(5)).send().await {
+            // The client followed the redirect, so this is the page it ended on. Its body stays unread.
+            Ok(resp) if resp.url().path().starts_with("/coming-soon") => {
+                tracing::warn!("YouTube Music is not offered where this connection comes out");
+                Some(false)
+            }
+            Ok(resp) => resp.status().is_success().then_some(true),
+            Err(_) => None,
+        };
+        *last = Some((Instant::now(), offered));
+        offered
     }
 
     /// Register a play in watch history: GET the response's
@@ -1089,6 +1195,50 @@ mod tests {
         assert!(server.requests().len() - before > 1, "post() was expected to retry");
     }
 
+    /// The front page's redirect is the answer, and it is kept, as is getting none: a queue of dead
+    /// songs asks once. No answer, or an error, says nothing about the country.
+    #[tokio::test]
+    async fn a_country_without_youtube_music_is_told_from_no_answer() {
+        use std::io::{BufRead, BufReader, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        let paths = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = paths.clone();
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let mut lines = BufReader::new(stream.try_clone().unwrap()).lines().flatten();
+                let path = lines.next().unwrap_or_default().split(' ').nth(1).map(str::to_owned);
+                lines.take_while(|l| !l.is_empty()).for_each(drop);
+                let status = match path.as_deref() {
+                    Some("/") => "302 Found\r\nLocation: /coming-soon/",
+                    Some("/down") => "503 Service Unavailable",
+                    _ => "200 OK",
+                };
+                seen.lock().unwrap().extend(path);
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                );
+            }
+        });
+        let clients = crate::clients::Clients::bundled();
+        let web = clients.get(crate::clients::METADATA_CLIENT).unwrap();
+        let new = || InnerTube::new(Session::default(), None).unwrap();
+
+        let it = new();
+        let both = tokio::join!(it.offered_at(&url, web), it.offered_at(&url, web));
+        assert_eq!(both, (Some(false), Some(false)));
+        assert_eq!(it.offered_at(&url, web).await, Some(false));
+        assert_eq!(*paths.lock().unwrap(), ["/", "/coming-soon/"], "asked once");
+
+        let silent = new();
+        assert_eq!(silent.offered_at("http://127.0.0.1:1/", web).await, None);
+        assert_eq!(silent.offered_at(&url, web).await, None, "asked again within the minute");
+
+        assert_eq!(new().offered_at(&format!("{url}down"), web).await, None);
+        assert_eq!(new().offered_at(&format!("{url}home"), web).await, Some(true));
+    }
+
     /// What is and is not uncertain: an answer that arrived is never uncertain unless it is
     /// unreadable (it was a 200, so the write may have happened); nothing sent is a plain error.
     #[tokio::test]
@@ -1143,6 +1293,40 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(s.sapisid().as_deref(), Some("secret123"));
+    }
+
+    #[test]
+    fn keeps_the_youtube_jar_and_drops_everything_else() {
+        // `.youtube.com` is where the auth cookies actually live, and the domain WKWebView refuses
+        // to match against music.youtube.com.
+        let header = youtube_cookie_header([
+            (".youtube.com", "SAPISID", "abc"),
+            (".youtube.com", "SID", "def"),
+            ("music.youtube.com", "VISITOR_INFO1_LIVE", "xyz"),
+            (".google.com", "SAPISID", "notthisone"),
+            ("", "nodomain", "1"),
+            ("notyoutube.com", "X", "1"),
+        ]);
+        assert_eq!(header, "SAPISID=abc; SID=def; VISITOR_INFO1_LIVE=xyz");
+        // What a sign-in waits on: no SAPISID means it hasn't completed.
+        assert_eq!(cookie_sapisid(&header), Some("abc"));
+    }
+
+    #[test]
+    fn the_most_specific_domain_wins_a_name_collision() {
+        let header = youtube_cookie_header([
+            ("music.youtube.com", "PREF", "specific"),
+            (".youtube.com", "PREF", "broad"),
+        ]);
+        assert_eq!(header, "PREF=specific");
+    }
+
+    #[test]
+    fn a_reordered_jar_is_not_a_fresher_one() {
+        // Calling a reorder "changed" would re-sign-in on every launch; missing a real rotation
+        // would leave the session dead.
+        assert!(same_jar("SAPISID=a; SID=b", "SID=b; SAPISID=a"));
+        assert!(!same_jar("SAPISID=a; __Secure-3PSIDTS=new", "SAPISID=a; __Secure-3PSIDTS=old"));
     }
 
     #[tokio::test]

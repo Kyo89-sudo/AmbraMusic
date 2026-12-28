@@ -7,6 +7,7 @@ use std::time::Duration;
 use futures_util::future::join_all;
 use serde::Serialize;
 
+use crate::ailist;
 use crate::blocklist;
 use crate::clients::YouTubeClient;
 use crate::ctoken;
@@ -133,19 +134,22 @@ impl InnerTube {
         }
     }
 
-    // --- blocked artists (user list, empty by default) -----------------------------------------
+    // --- blocked artists (user list, empty by default) and the AI filter (off by default) -------
     //
     // Same boundary and the same reason as "hide music videos", but a narrower set of surfaces:
     // only what YouTube generates. A playlist, an album, a search and the history are things the
     // user asked for by name, and silently dropping rows out of them is a bug, not a feature.
-    // See plan 046.
+    // See plan 046. The AI filter also folds search and other people's playlists, but on screen,
+    // behind a "hidden, show" line, so those rows arrive here whole (`InnerTube::ai_song`).
 
     fn drop_blocked_songs(&self, items: &mut Vec<SongItem>, keep: Option<&str>) {
         blocklist::retain_songs(items, &self.blocked(), keep);
+        ailist::retain_songs(items, &self.ai(), keep);
     }
 
     fn drop_blocked_cards(&self, items: &mut Vec<BrowseItem>) {
         blocklist::retain_cards(items, &self.blocked());
+        ailist::retain_cards(items, &self.ai());
     }
 
     /// Search songs only (`FILTER_SONG`). context/08.
@@ -173,7 +177,7 @@ impl InnerTube {
         // Not a filter on the rows, a refusal to ask: with music videos hidden there is no such
         // thing as a video search, and the caller's shelf disappears on an empty list.
         if self.hide_videos() {
-            return Ok(SearchResult { items: Vec::new() });
+            return Ok(SearchResult { items: Vec::new(), continuation: None });
         }
         // No history: the search page already recorded this query with its other two searches.
         let value = self.search_raw(metadata_client, query, Some(FILTER_VIDEO), false).await?;
@@ -210,9 +214,22 @@ impl InnerTube {
             context: Context,
             input: String,
         }
+        let path = "music/get_search_suggestions";
         let body = Body { context: self.context_for(client), input: input.to_owned() };
-        let value = self.post("music/get_search_suggestions", client, &body, true).await?;
+        let value = self.post(path, client, &body, true).await?;
         let mut r = browse::parse_search_suggestions(&value);
+        // Some accounts get nothing here for any search (#1054), where the same question without
+        // the account is answered.
+        if r.queries.is_empty() && r.items.is_empty() && self.is_logged_in() {
+            tracing::info!(
+                contents = value.get("contents").is_some(),
+                "no search suggestions for this account, asking without it"
+            );
+            let body = Body { context: self.context_anonymous(client), input: input.to_owned() };
+            if let Ok(value) = self.post(path, client, &body, false).await {
+                r = browse::parse_search_suggestions(&value);
+            }
+        }
         self.drop_video_cards(&mut r.items);
         Ok(r)
     }
@@ -223,7 +240,7 @@ impl InnerTube {
         client: &YouTubeClient,
         query: &str,
         category: &str,
-    ) -> Result<Vec<BrowseItem>, Error> {
+    ) -> Result<browse::SearchCards, Error> {
         let filter = match category {
             "albums" => FILTER_ALBUM,
             "artists" => FILTER_ARTIST,
@@ -233,6 +250,44 @@ impl InnerTube {
         // No history: "Show more" repeats the query the search page already recorded.
         let value = self.search_raw(client, query, Some(filter), false).await?;
         Ok(browse::parse_search_cards(&value))
+    }
+
+    /// The next page of [`Self::search_songs`] or [`Self::search_videos`], by its `continuation`:
+    /// YouTube hands a filtered search out 20 rows at a time.
+    pub async fn more_songs(
+        &self,
+        client: &YouTubeClient,
+        token: &str,
+    ) -> Result<SearchResult, Error> {
+        let mut r = metadata::parse_search(&self.search_continuation(client, token).await?);
+        self.drop_video_songs(&mut r.items);
+        Ok(r)
+    }
+
+    /// The next page of [`Self::search_cards`].
+    pub async fn more_cards(
+        &self,
+        client: &YouTubeClient,
+        token: &str,
+    ) -> Result<browse::SearchCards, Error> {
+        Ok(browse::parse_search_cards(&self.search_continuation(client, token).await?))
+    }
+
+    /// `search` with a paging token, in the query as every `ctoken` is. Anonymous, for the token of
+    /// a search that recorded no history; it names no query, so nothing here can reach one either.
+    async fn search_continuation(
+        &self,
+        client: &YouTubeClient,
+        token: &str,
+    ) -> Result<serde_json::Value, Error> {
+        #[derive(Serialize)]
+        struct Body {
+            context: Context,
+        }
+        let enc = urlencoding::encode(token);
+        let path = format!("search?ctoken={enc}&continuation={enc}&type=next");
+        let body = Body { context: self.context_anonymous(client) };
+        self.post(&path, client, &body, /* set_login */ false).await
     }
 
     /// Broadcasts on air for `query`, from YouTube's search with its Live filter (#424). `client`
@@ -245,8 +300,8 @@ impl InnerTube {
     ) -> Result<Vec<browse::LiveVideo>, Error> {
         let value = self.search_raw(client, query, Some(FILTER_LIVE_NOW), false).await?;
         let mut live = browse::parse_live_search(&value);
-        let blocked = self.blocked();
-        live.retain(|l| !blocked.blocks_card(&l.item));
+        let (blocked, ai) = (self.blocked(), self.ai());
+        live.retain(|l| !blocked.blocks_card(&l.item) && ai.card(&l.item) != ailist::Ai::Hide);
         Ok(live)
     }
 
@@ -1266,22 +1321,6 @@ impl InnerTube {
         self.edit_playlist_actions(client, playlist_id, actions).await
     }
 
-    /// Move a video in a playlist before another video (or to the end if successor is None).
-    pub async fn playlist_move(
-        &self,
-        client: &YouTubeClient,
-        playlist_id: &str,
-        set_video_id: &str,
-        before_set_video_id: Option<&str>,
-    ) -> Result<(), Error> {
-        self.edit_playlist_actions(
-            client,
-            playlist_id,
-            vec![move_video_action(set_video_id, before_set_video_id)],
-        )
-        .await
-    }
-
     /// Store a sort order on a playlist you own, so every other client on the account shows the
     /// list the same way. context/01 `browse/edit_playlist`.
     ///
@@ -1907,6 +1946,18 @@ fn edit_rejection(v: &serde_json::Value) -> Option<Error> {
     })
 }
 
+/// Did `/player` refuse outright, so that the client's [`stand_in`](crate::stand_in) should be
+/// asked? A 4xx (VISIONOS 0.1's `400 Precondition check failed` since 2026-12-11, #960) or an
+/// answer that is not OK. A network failure says nothing about the client, and a 429 would only
+/// add a request to an IP already being throttled.
+pub fn player_refused(answer: &Result<PlayerResponse, Error>) -> bool {
+    match answer {
+        Ok(r) => !r.playability_status.is_ok(),
+        Err(Error::Http(e)) => e.status().is_some_and(|s| s.is_client_error() && s != 429),
+        Err(_) => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2277,6 +2328,23 @@ mod tests {
         }
     }
 
+    /// A search's next page: YouTube's shape for it (`musicShelfContinuation`), and never sent as
+    /// the account, as the page before it was not.
+    #[tokio::test]
+    async fn a_search_goes_on_anonymously_from_its_token() {
+        const PAGE_2: &str = include_str!("../tests/fixtures/search_videos_page2.json");
+        let server = MockServer::start(|_| (200, PAGE_2.to_owned()));
+        let it = it_against(&server, true);
+        let page = it.more_songs(&web(), "tok=2").await.unwrap();
+        assert_eq!(page.items.len(), 2);
+        assert!(page.items.iter().all(|s| s.is_video && s.duration.is_some()), "{:?}", page.items);
+        assert_eq!(page.continuation.as_deref(), Some("PAGE3_TOKEN"));
+        let sent = server.requests();
+        assert_eq!(sent.len(), 1);
+        assert!(!as_account(&sent[0]));
+        assert!(sent[0].path.contains("search?ctoken=tok%3D2&continuation=tok%3D2"));
+    }
+
     /// A token goes back the way it came: issued to an anonymous read, it is sent anonymously
     /// even though the app is signed in now.
     #[tokio::test]
@@ -2349,6 +2417,29 @@ mod tests {
         assert!(body["context"].is_object(), "the context is ours: {body}");
         assert!(as_account(&sent[0]));
         assert!(sent[0].header("authorization").is_some_and(|a| a.starts_with("SAPISIDHASH ")));
+    }
+
+    /// #1054: an account YouTube never suggests anything to gets the answer everybody else gets;
+    /// one it answers, or nobody signed in, asks once.
+    #[tokio::test]
+    async fn an_account_without_search_suggestions_asks_without_it() {
+        const SOME: &str = r#"{"contents":[{"searchSuggestionsSectionRenderer":{"contents":[
+            {"searchSuggestionRenderer":{"suggestion":{"runs":[{"text":"a song"}]}}}]}}]}"#;
+        let server = MockServer::start(|req| {
+            let empty = as_account(req) && req.body.contains("nothing");
+            (200, if empty { "{}".into() } else { SOME.into() })
+        });
+        let it = it_against(&server, true);
+        assert_eq!(it.search_suggestions(&web(), "nothing").await.unwrap().queries.len(), 1);
+        let sent = server.requests();
+        assert_eq!(sent.iter().map(as_account).collect::<Vec<_>>(), [true, false]);
+        assert_eq!(it.search_suggestions(&web(), "song").await.unwrap().queries.len(), 1);
+        assert_eq!(server.requests().len(), 3);
+
+        let nobody = MockServer::start(|_| (200, "{}".into()));
+        let it = it_against(&nobody, false);
+        assert!(it.search_suggestions(&web(), "nothing").await.unwrap().queries.is_empty());
+        assert_eq!(nobody.requests().len(), 1);
     }
 
     /// A post for another track than the one the composer was read for is refused by the session,
@@ -2878,5 +2969,40 @@ mod tests {
             let browse: serde_json::Value = serde_json::from_str(&sent[1].body).unwrap();
             assert_eq!(browse["browseId"], "VLPL123");
         }
+    }
+
+    // --- VISIONOS 1.02 stands in only for a 0.1 that refused (#960) ---
+
+    /// VISIONOS 0.1's `/player`, answered by a server that replies `status` with `body`.
+    async fn visionos_answer(status: u16, body: &'static str) -> Result<PlayerResponse, Error> {
+        let server = MockServer::start(move |_| (status, body.to_owned()));
+        let visionos = Clients::bundled().get("VISIONOS").unwrap().clone();
+        assert_eq!(visionos.client_version, "0.1");
+        it_against(&server, false).player(&visionos, "vid", None, None, None).await
+    }
+
+    #[tokio::test]
+    async fn a_refused_visionos_0_1_hands_over_to_1_02() {
+        // What 0.1 answers some visitor IDs since 2026-12-11.
+        let precondition = include_str!("../tests/fixtures/player_visionos_precondition_400.json");
+        let bot_check = r#"{"playabilityStatus":{"status":"LOGIN_REQUIRED","reason":"Sign in to confirm you're not a bot"}}"#;
+        for (status, body) in [(400, precondition), (200, bot_check)] {
+            assert!(player_refused(&visionos_answer(status, body).await), "{status} {body}");
+        }
+        let clients = Clients::bundled();
+        let to = crate::stand_in("VISIONOS").and_then(|k| clients.get(k)).expect("in clients.json");
+        assert_eq!((to.client_name.as_str(), to.client_version.as_str()), ("VISIONOS", "1.02"));
+        assert_eq!(crate::stand_in("TVHTML5_SIMPLY"), None);
+    }
+
+    #[tokio::test]
+    async fn an_answer_a_rate_limit_or_a_dead_network_keeps_visionos_0_1() {
+        let ok =
+            r#"{"playabilityStatus":{"status":"OK"},"streamingData":{"expiresInSeconds":"21540"}}"#;
+        assert!(!player_refused(&visionos_answer(200, ok).await), "an OK answer");
+        assert!(!player_refused(&visionos_answer(429, "{}").await), "a rate limit");
+        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+        let down = reqwest::get(format!("http://{closed}/")).await.unwrap_err();
+        assert!(!player_refused(&Err(Error::Http(down))), "a network failure");
     }
 }

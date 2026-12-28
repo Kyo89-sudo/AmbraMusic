@@ -14,7 +14,7 @@ pub const VIEW_LOCAL: i32 = 4;
 pub const VIEW_SETTINGS: i32 = 5;
 pub const VIEW_DETAIL: i32 = 6;
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct Entry {
     pub id: String,
     pub kind: String,
@@ -389,9 +389,10 @@ pub async fn search(
                 "artists" => "Artisti",
                 _ => "Playlist",
             };
-            page.shelves = Shelf::cards(title, tube.search_cards(client, query, filter).await?)
-                .into_iter()
-                .collect();
+            page.shelves =
+                Shelf::cards(title, tube.search_cards(client, query, filter).await?.items)
+                    .into_iter()
+                    .collect();
         }
         _ => {
             let r = tube.search_all(client, query, true).await?;

@@ -116,17 +116,47 @@ pub async fn run_helper(mode: Mode, data: &Path) -> Outcome {
     #[cfg(windows)]
     command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     let child = command.spawn();
-    let child = match child {
+    let mut child = match child {
         Ok(c) => c,
         Err(e) => {
             return Outcome::Failed(format!("Impossibile aprire la finestra di accesso: {e}"))
         }
     };
-    match tokio::time::timeout(mode.timeout(), child.wait_with_output()).await {
-        Ok(Ok(out)) => parse_output(&String::from_utf8_lossy(&out.stdout), out.status.success()),
-        Ok(Err(e)) => Outcome::Failed(format!("Finestra di accesso interrotta: {e}")),
+    let Some(stdout) = child.stdout.take() else {
+        return Outcome::Failed("Finestra di accesso senza uscita.".into());
+    };
+    match tokio::time::timeout(mode.timeout(), first_answer(stdout)).await {
+        Ok(Some(line)) => {
+            // La finestra, nascosta, resta ancora un po' perché WebView2 salvi i cookie nel suo
+            // profilo: a chiuderla subito il rinnovo successivo trovava la sessione di prima.
+            tokio::spawn(async move {
+                let _ = tokio::time::timeout(LINGER + Duration::from_secs(20), child.wait()).await;
+            });
+            parse_output(&line, true)
+        }
+        Ok(None) => {
+            let ok = child.wait().await.is_ok_and(|s| s.success());
+            parse_output("", ok)
+        }
         Err(_) => Outcome::Failed("Tempo scaduto per l'accesso.".into()),
     }
+}
+
+/// Quanto resta aperta, nascosta, la finestra dopo aver consegnato la sessione. WebView2 scrive i
+/// cookie su disco ogni 30 secondi e perde il resto chiudendosi.
+const LINGER: Duration = Duration::from_secs(35);
+
+/// La prima riga con un esito (sessione o errore), appena arriva; `None` se il processo finisce
+/// senza dirne una.
+async fn first_answer(stdout: impl tokio::io::AsyncRead + Unpin) -> Option<String> {
+    use tokio::io::AsyncBufReadExt;
+    let mut lines = tokio::io::BufReader::new(stdout).lines();
+    while let Ok(Some(line)) = lines.next_line().await {
+        if line.starts_with(MARK_COOKIE) || line.starts_with(MARK_ERROR) {
+            return Some(line);
+        }
+    }
+    None
 }
 
 /// Punto d'ingresso del processo figlio (`main` lo chiama prima di creare la GUI).
@@ -298,6 +328,7 @@ mod windows_impl {
         };
         let mut next_poll: Option<Instant> = None;
         let mut polls = 0u32;
+        let mut linger: Option<Instant> = None;
 
         event_loop.run(move |event, _, control_flow| {
             // Tengono in vita finestra e profilo per tutta la durata del ciclo.
@@ -311,10 +342,18 @@ mod windows_impl {
                     }
                 }
                 Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
-                    *control_flow = ControlFlow::ExitWithCode(1);
+                    *control_flow = ControlFlow::ExitWithCode(if linger.is_some() { 0 } else { 1 });
                     return;
                 }
                 _ => {}
+            }
+            if let Some(until) = linger {
+                if now >= until {
+                    *control_flow = ControlFlow::ExitWithCode(0);
+                } else {
+                    *control_flow = ControlFlow::WaitUntil(until);
+                }
+                return;
             }
             if now >= deadline {
                 emit(&format!("{MARK_ERROR}Tempo scaduto per l'accesso."));
@@ -326,7 +365,13 @@ mod windows_impl {
                     let jar = read_jar(&webview);
                     if innertube::cookie_sapisid(&jar).is_some() {
                         emit(&format!("{MARK_COOKIE}{jar}"));
-                        *control_flow = ControlFlow::ExitWithCode(0);
+                        // Nascosta, resta ancora un po': WebView2 salva i cookie nel profilo solo
+                        // ogni 30 secondi, e chiudendosi subito perdeva la sessione appena
+                        // ottenuta. Al rinnovo successivo non c'era più nulla da rinnovare.
+                        window.set_visible(false);
+                        next_poll = None;
+                        linger = Some(now + super::LINGER);
+                        *control_flow = ControlFlow::WaitUntil(now + super::LINGER);
                         return;
                     }
                     polls += 1;
@@ -392,6 +437,14 @@ mod tests {
         }
         assert!(matches!(parse_output("", false), Outcome::Cancelled));
         assert!(matches!(parse_output("", true), Outcome::Failed(_)));
+    }
+
+    #[tokio::test]
+    async fn the_answer_is_read_from_its_line_not_the_exit() {
+        let out = b"rumore\nAMBRA-COOKIE\tSAPISID=a; SID=b\naltro\n";
+        let got = first_answer(&out[..]).await.unwrap();
+        assert!(matches!(parse_output(&got, true), Outcome::Cookie(c) if c == "SAPISID=a; SID=b"));
+        assert_eq!(first_answer(&b"solo rumore\n"[..]).await, None);
     }
 
     #[test]

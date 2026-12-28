@@ -27,12 +27,86 @@ pub fn after(current: usize, len: usize, repeat: i32, more: bool, autoplay: bool
     }
 }
 
+/// "12 brani · 41 min · fino alle 18:05": i brani dall'attuale in poi e quanto durano. L'ora di
+/// fine solo mentre si ascolta, perché in pausa si sposta. `now` = (ora, minuti) del PC.
+pub fn summary(
+    queue: &[innertube::models::metadata::SongItem],
+    current: Option<usize>,
+    position: f64,
+    playing: bool,
+    now: (u16, u16),
+) -> String {
+    let from = current.unwrap_or(0).min(queue.len());
+    let rest = &queue[from..];
+    if rest.is_empty() {
+        return String::new();
+    }
+    let mut secs: u64 = rest
+        .iter()
+        .filter_map(|s| s.duration.as_deref().and_then(seconds))
+        .sum();
+    if current.is_some() {
+        secs = secs.saturating_sub(position.max(0.0) as u64);
+    }
+    let n = rest.len();
+    let mut out = if n == 1 {
+        "1 brano".to_owned()
+    } else {
+        format!("{n} brani")
+    };
+    if secs >= 60 {
+        let m = secs / 60;
+        out += &if m >= 60 {
+            format!(" · {} h {} min", m / 60, m % 60)
+        } else {
+            format!(" · {m} min")
+        };
+        if playing && m < 24 * 60 {
+            let end = (now.0 as u64 * 60 + now.1 as u64 + (secs + 30) / 60) % (24 * 60);
+            out += &format!(" · fino alle {}:{:02}", end / 60, end % 60);
+        }
+    }
+    out
+}
+
+/// "3:42" o "1:02:03" in secondi.
+fn seconds(t: &str) -> Option<u64> {
+    t.split(':').try_fold(0u64, |acc, p| {
+        Some(acc * 60 + p.trim().parse::<u64>().ok()?)
+    })
+}
+
 /// Brani di fila che non partono prima di fermarsi: oltre, il problema non è il brano.
 pub const MAX_FAILURES: u32 = 5;
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_summary_counts_from_the_current_track() {
+        use innertube::models::metadata::SongItem;
+        let s = |d: &str| SongItem {
+            duration: Some(d.into()),
+            ..Default::default()
+        };
+        let q = [s("3:00"), s("4:00"), s("1:02:00")];
+        assert_eq!(
+            summary(&q, Some(1), 60.0, false, (17, 0)),
+            "2 brani · 1 h 5 min"
+        );
+        assert_eq!(
+            summary(&q, Some(1), 60.0, true, (23, 30)),
+            "2 brani · 1 h 5 min · fino alle 0:35"
+        );
+        assert_eq!(
+            summary(&q[..1], Some(0), 0.0, true, (9, 5)),
+            "1 brano · 3 min · fino alle 9:08"
+        );
+        assert_eq!(summary(&[], None, 0.0, true, (9, 5)), "");
+        assert_eq!(seconds("1:02:03"), Some(3723));
+        assert_eq!(seconds("x"), None);
+    }
 
     #[test]
     fn what_comes_next() {

@@ -43,6 +43,10 @@ pub(super) fn trim_memory() {
 }
 /// L'ora del giorno (0–23) secondo l'orologio del PC, con fuso e ora legale.
 pub(super) fn local_hour() -> u16 {
+    local_time().0
+}
+/// Ora e minuti secondo l'orologio del PC.
+pub(super) fn local_time() -> (u16, u16) {
     #[cfg(windows)]
     {
         // SYSTEMTIME: anno, mese, giorno della settimana, giorno, ora, minuti, secondi, millisecondi.
@@ -53,7 +57,7 @@ pub(super) fn local_hour() -> u16 {
         let mut t = [0u16; 8];
         // SAFETY: SYSTEMTIME è esattamente otto WORD consecutive.
         unsafe { GetLocalTime(&mut t) };
-        t[4]
+        (t[4], t[5])
     }
     // Altrove (solo sviluppo) basta l'ora UTC.
     #[cfg(not(windows))]
@@ -61,7 +65,7 @@ pub(super) fn local_hour() -> u16 {
         let secs = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
-        (secs / 3600 % 24) as u16
+        ((secs / 3600 % 24) as u16, (secs / 60 % 60) as u16)
     }
 }
 pub(super) fn data_dir() -> PathBuf {
