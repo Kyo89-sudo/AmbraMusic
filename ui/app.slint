@@ -1151,7 +1151,7 @@ export component AppWindow inherits Window {
                             settings-scroll := ScrollView { horizontal-stretch: 1;
                                 property <length> row-w: max(1px, self.visible-width - 32px);
                                 property <length> ctl: self.visible-width < 470px ? 150px : 220px;
-                                VerticalLayout { width: settings-scroll.visible-width; padding-right: 2px; padding-bottom: 12px; spacing: 22px; alignment: start;
+                                VerticalLayout { width: settings-scroll.visible-width - 4px; padding-bottom: 12px; spacing: 22px; alignment: start;
                                     VerticalLayout { spacing: 4px; padding-top: 10px;
                                         Text { color: Theme.text; font-size: 22px; font-weight: 700;
                                             text: root.settings-tab == 0 ? "Account" : root.settings-tab == 1 ? "Generale" : root.settings-tab == 2 ? "Aspetto"
