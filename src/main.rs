@@ -36,6 +36,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some(instance) => std::rc::Rc::new(instance),
         None => return Ok(()),
     };
+    start_log(&data_dir());
     let demo = args.iter().any(|a| a == "--demo");
     let data = data_dir();
     std::fs::create_dir_all(&data)?;
@@ -641,4 +642,21 @@ mod tests {
         let (i, _) = library_view(&all, "", true);
         assert_eq!(i, [1, 2, 3, 0]);
     }
+}
+
+/// Registro di questa sessione in `ambramusic.log`, nella cartella dei dati (la sessione precedente
+/// resta in `ambramusic.old.log`). Serve a capire perché un brano non parte: prima i messaggi del
+/// motore non finivano da nessuna parte. Cookie e URL firmati non vengono mai scritti.
+fn start_log(dir: &std::path::Path) {
+    let path = dir.join("ambramusic.log");
+    let _ = std::fs::create_dir_all(dir);
+    let _ = std::fs::rename(&path, dir.join("ambramusic.old.log"));
+    let Ok(file) = std::fs::File::create(&path) else { return };
+    let _ = tracing_subscriber::fmt()
+        .with_ansi(false)
+        .with_target(false)
+        .with_max_level(tracing::Level::INFO)
+        .with_writer(std::sync::Mutex::new(file))
+        .try_init();
+    tracing::info!(versione = env!("CARGO_PKG_VERSION"), "avvio");
 }

@@ -4,8 +4,10 @@ Le versioni seguono il formato `x.y.z`. La serie 0.x è in sviluppo; le patch 0.
 
 I controlli eseguiti sono descritti in [VERIFICA.md](VERIFICA.md). Le [note di lavoro dettagliate](docs/CHANGELOG-DETTAGLIATO.md) conservano lo storico originale.
 
-## [Non rilasciato]
+## [0.6.1] — 2027-01-02
 
+- Molti brani davano errore o venivano saltati come «non disponibili». Dall’11 dicembre YouTube rifiuta spesso il client VISIONOS con «Precondition check failed»; ora AmbraMusic riprova con VISIONOS 1.02 prima di passare al motore di riserva (la stessa correzione di Limusic, #960).
+- Nuovo file di registro `ambramusic.log` nella cartella dei dati (quello della sessione prima resta in `ambramusic.old.log`). Riporta il motivo per cui un brano non parte. Cookie e dati di accesso non ci finiscono mai.
 - README riscritto per la 0.6, con le schermate nuove; nella guida all’installazione, cosa fare se Windows blocca l’installer.
 - Impostazioni: tolta una barra di scorrimento orizzontale che compariva in fondo alle sezioni.
 

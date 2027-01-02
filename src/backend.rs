@@ -1274,6 +1274,7 @@ impl Engine {
         if !self.loaded {
             return; // errore del brano precedente
         }
+        tracing::warn!(position = self.position, again = self.retried.is_none(), "errore del lettore");
         if self.retried.is_some() {
             self.skip_unplayable();
         } else {
@@ -1589,7 +1590,7 @@ impl Engine {
             }
             PlayerEvent::TrackEnded => self.track_ended(),
             PlayerEvent::TrackFailed(e) | PlayerEvent::Error(e) => {
-                tracing::debug!(error = %e, "brano interrotto");
+                tracing::warn!(error = %e, "brano interrotto");
                 self.track_failed();
             }
             PlayerEvent::AudioDeviceLost => {
