@@ -54,16 +54,31 @@ pub async fn resolve(tube: &InnerTube, clients: &Clients, id: &str) -> Result<St
 
 async fn resolve_id(tube: &InnerTube, clients: &Clients, id: &str) -> Result<Stream, Failure> {
     let mut answered = false;
-    if let Some(client) = clients.get("VISIONOS") {
-        match innertube::without_healing(tube.player(client, id, None, None, None)).await {
+    if let Some((client, answer)) = ask_player(tube, clients, id).await {
+        match answer {
             Ok(reply) => {
                 answered = true;
+                let status = &reply.playability_status;
+                if !status.is_ok() {
+                    tracing::warn!(
+                        id,
+                        status = %status.status,
+                        reason = status.reason.as_deref().unwrap_or(""),
+                        "YouTube rifiuta il brano"
+                    );
+                }
                 if let Some(s) = from_reply(client, &reply).await {
                     return Ok(s);
                 }
             }
-            Err(innertube::Error::Http(e)) => answered = e.status().is_some(),
-            Err(_) => answered = true,
+            Err(innertube::Error::Http(e)) => {
+                tracing::warn!(id, status = ?e.status(), "richiesta /player non riuscita");
+                answered = e.status().is_some();
+            }
+            Err(e) => {
+                tracing::warn!(id, error = %e, "risposta /player non valida");
+                answered = true;
+            }
         }
     }
     match rustypipe_fallback::resolve(id, true).await {
@@ -78,7 +93,7 @@ async fn resolve_id(tube: &InnerTube, clients: &Clients, id: &str) -> Result<Str
             answered = true;
         }
         Err(e) => {
-            tracing::debug!(id, error = %e, "ripiego non riuscito");
+            tracing::warn!(id, error = %e, "ripiego non riuscito");
             answered |= e.answered();
         }
     }
@@ -88,6 +103,30 @@ async fn resolve_id(tube: &InnerTube, clients: &Clients, id: &str) -> Result<Str
         Failure::Offline
     })
 }
+
+/// Il client per l'audio. Se YouTube lo rifiuta si chiede al suo sostituto: dall'11 dicembre 2026
+/// VISIONOS 0.1 riceve spesso `400 Precondition check failed`, e VISIONOS 1.02 risponde
+/// (Limusic #960). Prima si passava subito al motore di riserva, e molti brani risultavano non
+/// disponibili.
+async fn ask_player<'c>(
+    tube: &InnerTube,
+    clients: &'c Clients,
+    id: &str,
+) -> Option<(&'c YouTubeClient, Result<PlayerResponse, innertube::Error>)> {
+    let client = clients.get(STREAM_CLIENT)?;
+    let answer = innertube::without_healing(tube.player(client, id, None, None, None)).await;
+    let Some(stand_in) = innertube::stand_in(STREAM_CLIENT)
+        .filter(|_| innertube::player_refused(&answer))
+        .and_then(|k| clients.get(k))
+    else {
+        return Some((client, answer));
+    };
+    tracing::info!(id, "VISIONOS rifiutato, provo VISIONOS 1.02");
+    let again = innertube::without_healing(tube.player(stand_in, id, None, None, None)).await;
+    Some((stand_in, again))
+}
+
+const STREAM_CLIENT: &str = "VISIONOS";
 
 /// Il flusso offerto da una risposta `/player`, già verificato.
 async fn from_reply(client: &YouTubeClient, reply: &PlayerResponse) -> Option<Stream> {
@@ -168,11 +207,11 @@ async fn tail_ok(url: &str, headers: &HashMap<String, String>, size: Option<u64>
     match req.send().await {
         Ok(r) if r.status().is_success() => true,
         Ok(r) => {
-            tracing::debug!(status = %r.status(), "flusso rifiutato");
+            tracing::warn!(status = %r.status(), "flusso rifiutato");
             false
         }
         Err(e) => {
-            tracing::debug!(error = %e.without_url(), "flusso non verificabile");
+            tracing::warn!(error = %e.without_url(), "flusso non verificabile");
             false
         }
     }
@@ -275,6 +314,17 @@ mod tests {
     #[tokio::test]
     async fn an_unreachable_stream_is_not_ok() {
         assert!(!tail_ok("http://127.0.0.1:9/x", &HashMap::new(), Some(10)).await);
+    }
+
+    #[test]
+    fn a_refused_client_has_a_stand_in_with_its_own_user_agent() {
+        let clients = Clients::bundled();
+        let k = innertube::stand_in(STREAM_CLIENT).expect("VISIONOS ha un sostituto");
+        let (a, b) = (clients.get(STREAM_CLIENT).unwrap(), clients.get(k).unwrap());
+        assert_eq!(a.client_name, b.client_name);
+        assert_ne!(a.client_version, b.client_version);
+        // Il sostituto non ha a sua volta un sostituto: al massimo due richieste.
+        assert_eq!(innertube::stand_in(k), None);
     }
 
     #[test]
